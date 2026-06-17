@@ -1,0 +1,1086 @@
+--- Analysis of d:/Microplastic\phase6.ipynb ---
+
+## Cell 1 (code)
+import os
+import random
+import torch
+import numpy as np
+import pandas as pd
+import torch.nn as nn
+import torch.optim as optim
+import matplotlib.pyplot as plt
+import seaborn as sns
+from torch.utils.data import Dataset, DataLoader
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import confusion_matrix, classification_report
+from sklearn.preprocessing import LabelEncoder
+
+# ==========================================
+# 0. REPRODUCIBILITY (IEEE STANDARD)
+# ==========================================
+SEED = 42
+random.seed(SEED)
+os.environ['PYTHONHASHSEED'] = str(SEED)
+np.random.seed(SEED)
+torch.manual_seed(SEED)
+if torch.cuda.is_available():
+    torch.cuda.manual_seed(SEED)
+    torch.cuda.manual_seed_all(SEED)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+
+print(f"Random Seed Locked to {SEED} for Reproducibility.")
+
+# ==========================================
+# 1. PYTORCH DATASET & PREPARATION
+# ==========================================
+class FusedFeatureDataset(Dataset):
+    def __init__(self, features, labels):
+        self.features = torch.tensor(features, dtype=torch.float32)
+        # Note for future extension: To use Phase 5 Soft Labels, 
+        # swap `labels` to float32 probability tensors and use KLDivLoss instead of CrossEntropy.
+        self.labels = torch.tensor(labels, dtype=torch.long) 
+        
+    def __len__(self):
+        return len(self.labels)
+    
+    def __getitem__(self, idx):
+        return self.features[idx], self.labels[idx]
+
+def load_and_split_data(npy_path="fused_features_scaled.npy", csv_path="final_labeled_dataset.csv"):
+    print("\nLoading Phase 3 & 5 Data...")
+    
+    X = np.load(npy_path)
+    df = pd.read_csv(csv_path)
+    y_raw = df['Contamination_Class'].values
+    
+    label_encoder = LabelEncoder()
+    label_encoder.fit(['Few', 'Medium', 'Large']) 
+    y = label_encoder.transform(y_raw)
+    
+    # 1st Split: Isolate 20% for the locked TEST set
+    X_temp, X_test, y_temp, y_test = train_test_split(X, y, test_size=0.20, stratify=y, random_state=SEED)
+    
+    # 2nd Split: Divide the remaining 80% into Train (80%) and Validation (20%)
+    X_train, X_val, y_train, y_val = train_test_split(X_temp, y_temp, test_size=0.20, stratify=y_temp, random_state=SEED)
+    
+    print(f"Total Samples:   {X.shape[0]}")
+    print(f"-> Training:     {X_train.shape[0]}")
+    print(f"-> Validation:   {X_val.shape[0]}")
+    print(f"-> Locked Test:  {X_test.shape[0]}")
+    print(f"Input Dimension: {X_train.shape[1]}")
+    
+    return X_train, X_val, X_test, y_train, y_val, y_test, label_encoder
+
+# ==========================================
+# 2. THE PHYSICS-AWARE CLASSIFIER HEAD
+# ==========================================
+class PhysicsAwareHead(nn.Module):
+    def __init__(self, input_dim=775, num_classes=3):
+        super(PhysicsAwareHead, self).__init__()
+        
+        self.network = nn.Sequential(
+            nn.Linear(input_dim, 512),
+            nn.BatchNorm1d(512),
+            nn.ReLU(),
+            nn.Dropout(0.4),
+            
+            nn.Linear(512, 128),
+            nn.BatchNorm1d(128),
+            nn.ReLU(),
+            nn.Dropout(0.3),
+            
+            nn.Linear(128, num_classes)
+        )
+        
+    def forward(self, x):
+        return self.network(x)
+
+# ==========================================
+# 3. TRAINING LOOP WITH EARLY STOPPING
+# ==========================================
+def train_model(X_train, X_val, y_train, y_val, epochs=100, batch_size=32, lr=1e-3, patience=15):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"\nTraining on device: {device}")
+    
+    train_dataset = FusedFeatureDataset(X_train, y_train)
+    val_dataset = FusedFeatureDataset(X_val, y_val)
+    
+    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
+    
+    model = PhysicsAwareHead(input_dim=X_train.shape[1]).to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    
+    history = {'train_loss': [], 'val_loss': [], 'train_acc': [], 'val_acc': []}
+    
+    best_val_loss = float('inf')
+    best_val_acc = 0.0 # Track best accuracy for reporting
+    epochs_no_improve = 0
+    best_model_path = "best_physics_aware_model.pth"
+    
+    print("\nStarting Training...")
+    for epoch in range(epochs):
+        # --- TRAINING PHASE ---
+        model.train()
+        running_loss, correct_train, total_train = 0.0, 0, 0
+        
+        for inputs, labels in train_loader:
+            inputs, labels = inputs.to(device), labels.to(device)
+            
+            optimizer.zero_grad()
+            outputs = model(inputs)
+            loss = criterion(outputs, labels)
+            loss.backward()
+            optimizer.step()
+            
+            running_loss += loss.item() * inputs.size(0)
+            _, preds = torch.max(outputs, 1)
+            correct_train += torch.sum(preds == labels.data).item()
+            total_train += labels.size(0)
+            
+        epoch_train_loss = running_loss / total_train
+        epoch_train_acc = correct_train / total_train
+        
+        # --- VALIDATION PHASE (Used for Early Stopping ONLY) ---
+        model.eval()
+        running_val_loss, correct_val, total_val = 0.0, 0, 0
+        
+        with torch.no_grad():
+            for inputs, labels in val_loader:
+                inputs, labels = inputs.to(device), labels.to(device)
+                outputs = model(inputs)
+                loss = criterion(outputs, labels)
+                
+                running_val_loss += loss.item() * inputs.size(0)
+                _, preds = torch.max(outputs, 1)
+                correct_val += torch.sum(preds == labels.data).item()
+                total_val += labels.size(0)
+                
+        epoch_val_loss = running_val_loss / total_val
+        epoch_val_acc = correct_val / total_val
+        
+        history['train_loss'].append(epoch_train_loss)
+        history['val_loss'].append(epoch_val_loss)
+        history['train_acc'].append(epoch_train_acc)
+        history['val_acc'].append(epoch_val_acc)
+        
+        # --- EARLY STOPPING & CHECKPOINTING ---
+        if epoch_val_loss < best_val_loss:
+            best_val_loss = epoch_val_loss
+            best_val_acc = epoch_val_acc
+            epochs_no_improve = 0
+            torch.save(model.state_dict(), best_model_path) 
+            is_best = True
+        else:
+            epochs_no_improve += 1
+            is_best = False
+            
+        if epoch % 5 == 0 or is_best:
+            print(f"Epoch {epoch:03d}/{epochs} | "
+                  f"Train Loss: {epoch_train_loss:.4f} Acc: {epoch_train_acc:.4f} | "
+                  f"Val Loss: {epoch_val_loss:.4f} Acc: {epoch_val_acc:.4f}" + 
+                  (" <-- BEST" if is_best else ""))
+            
+        if epochs_no_improve >= patience:
+            print(f"\nEarly stopping triggered at epoch {epoch}! Reverting to best weights.")
+            break
+            
+    print(f"\nTraining Complete. Best Validation Loss: {best_val_loss:.4f} | Best Validation Acc: {best_val_acc:.4f}")
+    
+    model.load_state_dict(torch.load(best_model_path))
+    model.eval()
+    
+    return model, history, device
+
+# ==========================================
+# 4. COMPREHENSIVE EVALUATION & PLOTTING
+# ==========================================
+def evaluate_and_plot(model, X_test, y_test, device, label_encoder, history):
+    print("\n" + "="*50)
+    print("PHASE 6: FINAL EVALUATION ON LOCKED TEST SET")
+    print("="*50)
+    
+    test_dataset = FusedFeatureDataset(X_test, y_test)
+    test_loader = DataLoader(test_dataset, batch_size=32, shuffle=False)
+    
+    all_preds = []
+    all_labels = []
+    
+    with torch.no_grad():
+        for inputs, labels in test_loader:
+            inputs = inputs.to(device)
+            outputs = model(inputs)
+            _, preds = torch.max(outputs, 1)
+            all_preds.extend(preds.cpu().numpy())
+            all_labels.extend(labels.numpy())
+            
+    # --- SAVE PREDICTIONS FOR PHASE 7 (XAI) ---
+    results_df = pd.DataFrame({
+        "true_label": all_labels,
+        "pred_label": all_preds
+    })
+    results_df.to_csv("test_predictions.csv", index=False)
+    print("Test set predictions saved to 'test_predictions.csv' (Ready for Phase 7 XAI)")
+
+    # --- CLASSIFICATION REPORT ---
+    target_names = label_encoder.classes_
+    print("\nClassification Report (CR):")
+    print(classification_report(all_labels, all_preds, target_names=target_names))
+    
+    # --- PLOTTING SUITE ---
+    fig = plt.figure(figsize=(20, 6))
+    
+    plt.subplot(1, 3, 1)
+    plt.plot(history['train_loss'], label='Train Loss', color='blue', linewidth=2)
+    plt.plot(history['val_loss'], label='Val Loss', color='red', linewidth=2)
+    plt.title('A. Model Loss (Early Stopping)', fontsize=14)
+    plt.xlabel('Epoch')
+    plt.ylabel('CrossEntropy Loss')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    plt.subplot(1, 3, 2)
+    plt.plot(history['train_acc'], label='Train Accuracy', color='green', linewidth=2)
+    plt.plot(history['val_acc'], label='Val Accuracy', color='orange', linewidth=2)
+    plt.title('B. Model Accuracy', fontsize=14)
+    plt.xlabel('Epoch')
+    plt.ylabel('Accuracy')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    plt.subplot(1, 3, 3)
+    cm = confusion_matrix(all_labels, all_preds)
+    sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', 
+                xticklabels=target_names, yticklabels=target_names,
+                annot_kws={"size": 14})
+    plt.title('C. Test Set Confusion Matrix (CM)', fontsize=14)
+    plt.xlabel('Predicted Class')
+    plt.ylabel('True Class')
+    
+    plt.tight_layout()
+    plt.savefig('phase6_training_evaluation.png', dpi=300)
+    plt.show()
+
+# ==========================================
+# EXECUTION
+# ==========================================
+if __name__ == '__main__':
+    # 1. Load and Split 3 Ways
+    X_train, X_val, X_test, y_train, y_val, y_test, label_encoder = load_and_split_data()
+    
+    # 2. Train using Train and Val ONLY
+    best_model, hist, device = train_model(
+        X_train, X_val, y_train, y_val, 
+        epochs=150,       
+        batch_size=16,    
+        lr=0.001, 
+        patience=30       
+    )
+    
+    # 3. Evaluate strictly on the Locked Test Set
+    evaluate_and_plot(best_model, X_test, y_test, device, label_encoder, hist)
+### Outputs:
+Random Seed Locked to 42 for Reproducibility.
+
+Loading Phase 3 & 5 Data...
+Total Samples:   4309
+-> Training:     2757
+-> Validation:   690
+-> Locked Test:  862
+Input Dimension: 775
+
+Training on device: cuda
+
+Starting Training...
+Epoch 000/150 | Train Loss: 0.6264 Acc: 0.6899 | Val Loss: 0.5639 Acc: 0.7174 <-- BEST
+Epoch 001/150 | Train Loss: 0.5551 Acc: 0.7251 | Val Loss: 0.5476 Acc: 0.7058 <-- BEST
+Epoch 002/150 | Train Loss: 0.5181 Acc: 0.7428 | Val Loss: 0.4838 Acc: 0.7493 <-- BEST
+Epoch 004/150 | Train Loss: 0.4942 Acc: 0.7588 | Val Loss: 0.4645 Acc: 0.7884 <-- BEST
+Epoch 005/150 | Train Loss: 0.4936 Acc: 0.7566 | Val Loss: 0.4712 Acc: 0.7623
+Epoch 006/150 | Train Loss: 0.4732 Acc: 0.7777 | Val Loss: 0.4428 Acc: 0.7710 <-- BEST
+Epoch 009/150 | Train Loss: 0.4473 Acc: 0.7936 | Val Loss: 0.4400 Acc: 0.8014 <-- BEST
+Epoch 010/150 | Train Loss: 0.4453 Acc: 0.7943 | Val Loss: 0.4340 Acc: 0.7739 <-- BEST
+Epoch 011/150 | Train Loss: 0.4353 Acc: 0.7940 | Val Loss: 0.4312 Acc: 0.8058 <-- BEST
+Epoch 012/150 | Train Loss: 0.4352 Acc: 0.8016 | Val Loss: 0.4095 Acc: 0.8232 <-- BEST
+Epoch 014/150 | Train Loss: 0.4217 Acc: 0.8027 | Val Loss: 0.4060 Acc: 0.8261 <-- BEST
+Epoch 015/150 | Train Loss: 0.3979 Acc: 0.8219 | Val Loss: 0.4064 Acc: 0.8101
+Epoch 018/150 | Train Loss: 0.3908 Acc: 0.8248 | Val Loss: 0.3879 Acc: 0.8348 <-- BEST
+Epoch 019/150 | Train Loss: 0.3731 Acc: 0.8371 | Val Loss: 0.3752 Acc: 0.8464 <-- BEST
+Epoch 020/150 | Train Loss: 0.3626 Acc: 0.8375 | Val Loss: 0.4008 Acc: 0.8261
+Epoch 025/150 | Train Loss: 0.3450 Acc: 0.8524 | Val Loss: 0.3817 Acc: 0.8304
+Epoch 026/150 | Train Loss: 0.3651 Acc: 0.8458 | Val Loss: 0.3694 Acc: 0.8391 <-- BEST
+Epoch 027/150 | Train Loss: 0.3462 Acc: 0.8429 | Val Loss: 0.3671 Acc: 0.8406 <-- BEST
+Epoch 029/150 | Train Loss: 0.3402 Acc: 0.8455 | Val Loss: 0.3629 Acc: 0.8493 <-- BEST
+Epoch 030/150 | Train Loss: 0.3197 Acc: 0.8640 | Val Loss: 0.3654 Acc: 0.8406
+Epoch 032/150 | Train Loss: 0.3149 Acc: 0.8651 | Val Loss: 0.3545 Acc: 0.8464 <-- BEST
+Epoch 035/150 | Train Loss: 0.3145 Acc: 0.8593 | Val Loss: 0.3593 Acc: 0.8449
+Epoch 037/150 | Train Loss: 0.3050 Acc: 0.8687 | Val Loss: 0.3495 Acc: 0.8536 <-- BEST
+Epoch 038/150 | Train Loss: 0.3108 Acc: 0.8618 | Val Loss: 0.3440 Acc: 0.8493 <-- BEST
+Epoch 040/150 | Train Loss: 0.2909 Acc: 0.8836 | Val Loss: 0.3668 Acc: 0.8449
+Epoch 041/150 | Train Loss: 0.2882 Acc: 0.8705 | Val Loss: 0.3428 Acc: 0.8551 <-- BEST
+Epoch 043/150 | Train Loss: 0.2796 Acc: 0.8763 | Val Loss: 0.3404 Acc: 0.8594 <-- BEST
+Epoch 045/150 | Train Loss: 0.2844 Acc: 0.8760 | Val Loss: 0.3550 Acc: 0.8478
+Epoch 050/150 | Train Loss: 0.2584 Acc: 0.8915 | Val Loss: 0.3427 Acc: 0.8594
+Epoch 055/150 | Train Loss: 0.2687 Acc: 0.8865 | Val Loss: 0.3523 Acc: 0.8594
+Epoch 060/150 | Train Loss: 0.2445 Acc: 0.8948 | Val Loss: 0.3831 Acc: 0.8478
+Epoch 065/150 | Train Loss: 0.2266 Acc: 0.9108 | Val Loss: 0.3801 Acc: 0.8464
+Epoch 070/150 | Train Loss: 0.2336 Acc: 0.8948 | Val Loss: 0.3734 Acc: 0.8391
+
+Early stopping triggered at epoch 73! Reverting to best weights.
+
+Training Complete. Best Validation Loss: 0.3404 | Best Validation Acc: 0.8594
+
+==================================================
+PHASE 6: FINAL EVALUATION ON LOCKED TEST SET
+==================================================
+Test set predictions saved to 'test_predictions.csv' (Ready for Phase 7 XAI)
+
+Classification Report (CR):
+              precision    recall  f1-score   support
+
+         Few       0.76      0.80      0.78       287
+       Large       0.98      0.93      0.95       288
+      Medium       0.74      0.74      0.74       287
+
+    accuracy                           0.82       862
+   macro avg       0.83      0.82      0.82       862
+weighted avg       0.83      0.82      0.83       862
+
+
+<Figure size 2000x600 with 4 Axes>
+[IMAGE OUTPUT]
+
+========================================
+
+## Cell 2 (code)
+import os
+import random
+import torch
+import numpy as np
+import pandas as pd
+import torch.nn as nn
+import torch.optim as optim
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, f1_score, classification_report
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from torch.utils.data import Dataset, DataLoader
+
+# ==========================================
+# 0. REPRODUCIBILITY (MATCHING PHASE 6)
+# ==========================================
+SEED = 42
+random.seed(SEED)
+np.random.seed(SEED)
+torch.manual_seed(SEED)
+if torch.cuda.is_available():
+    torch.cuda.manual_seed_all(SEED)
+
+print("Starting Baseline Ablation Study...")
+
+# ==========================================
+# 1. LOAD DATA & EXACT SPLITS
+# ==========================================
+def get_exact_splits():
+    df_labels = pd.read_csv("final_labeled_dataset.csv")
+    df_phys = pd.read_csv("physics_features.csv")
+    dinov3_emb = np.load("dinov3_embeddings.npy")
+    df_mapping = pd.read_csv("dinov3_filenames_mapping.csv")
+
+    # Encode labels
+    le = LabelEncoder()
+    le.fit(['Few', 'Medium', 'Large'])
+    
+    # 1. Align Physics Data (7 Features)
+    physics_cols = ['avg_intensity', 'density', 'area_ratio', 'fiber_count', 
+                    'largest_fiber_area', 'mean_fiber_area', 'std_fiber_area']
+    
+    X_phys_list = []
+    X_vis_list = []
+    y_list = []
+    
+    vis_dict = {fname: dinov3_emb[i] for i, fname in enumerate(df_mapping['filename'])}
+    label_dict = {row['filename']: row['Contamination_Class'] for _, row in df_labels.iterrows()}
+    
+    for _, row in df_phys.iterrows():
+        fname = row['filename']
+        if fname in vis_dict and fname in label_dict:
+            X_phys_list.append(row[physics_cols].values.astype(np.float32))
+            X_vis_list.append(vis_dict[fname])
+            y_list.append(label_dict[fname])
+            
+    X_phys = StandardScaler().fit_transform(np.vstack(X_phys_list))
+    X_vis = StandardScaler().fit_transform(np.vstack(X_vis_list))
+    y = le.transform(y_list)
+    
+    # 2. Replicate Phase 6 Splits exactly
+    X_p_temp, X_p_test, y_temp, y_test = train_test_split(X_phys, y, test_size=0.20, stratify=y, random_state=SEED)
+    X_p_train, X_p_val, _, _ = train_test_split(X_p_temp, y_temp, test_size=0.20, stratify=y_temp, random_state=SEED)
+    
+    X_v_temp, X_v_test, _, _ = train_test_split(X_vis, y, test_size=0.20, stratify=y, random_state=SEED)
+    X_v_train, X_v_val, y_v_train, y_v_val = train_test_split(X_v_temp, y_temp, test_size=0.20, stratify=y_temp, random_state=SEED)
+
+    return (X_p_train, X_p_test, X_v_train, X_v_val, X_v_test, y_v_train, y_v_val, y_test, le)
+
+# ==========================================
+# 2. BASELINE 1: PHYSICS ONLY (RANDOM FOREST)
+# ==========================================
+def train_physics_baseline(X_train, X_test, y_train, y_test):
+    print("\n--- Training Baseline 1: Physics-Only (Random Forest) ---")
+    rf = RandomForestClassifier(n_estimators=100, random_state=SEED, class_weight='balanced')
+    # Random Forest doesn't use validation splits the way Neural Nets do, so we train on the combined train set
+    rf.fit(X_train, y_train)
+    
+    preds = rf.predict(X_test)
+    acc = accuracy_score(y_test, preds)
+    f1 = f1_score(y_test, preds, average='weighted')
+    
+    print(f"Physics-Only Accuracy: {acc:.4f} | F1: {f1:.4f}")
+    return acc, f1
+
+# ==========================================
+# 3. BASELINE 2: VISUAL ONLY (DINOv3 MLP)
+# ==========================================
+class VisualHead(nn.Module):
+    def __init__(self, input_dim=768, num_classes=3):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(input_dim, 512), nn.BatchNorm1d(512), nn.ReLU(), nn.Dropout(0.4),
+            nn.Linear(512, 128), nn.BatchNorm1d(128), nn.ReLU(), nn.Dropout(0.3),
+            nn.Linear(128, num_classes)
+        )
+    def forward(self, x): return self.net(x)
+
+class SimpleDataset(Dataset):
+    def __init__(self, X, y):
+        self.X, self.y = torch.tensor(X, dtype=torch.float32), torch.tensor(y, dtype=torch.long)
+    def __len__(self): return len(self.y)
+    def __getitem__(self, idx): return self.X[idx], self.y[idx]
+
+def train_visual_baseline(X_train, X_val, X_test, y_train, y_val, y_test):
+    print("\n--- Training Baseline 2: Visual-Only (DINOv3) ---")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    
+    train_dl = DataLoader(SimpleDataset(X_train, y_train), batch_size=16, shuffle=True)
+    val_dl = DataLoader(SimpleDataset(X_val, y_val), batch_size=16, shuffle=False)
+    test_dl = DataLoader(SimpleDataset(X_test, y_test), batch_size=16, shuffle=False)
+    
+    model = VisualHead().to(device)
+    optimizer = optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
+    criterion = nn.CrossEntropyLoss()
+    
+    best_val = float('inf')
+    best_weights = None
+    epochs_no_improve = 0
+    
+    # Early Stopping Loop
+    for epoch in range(100):
+        model.train()
+        for inputs, labels in train_dl:
+            optimizer.zero_grad()
+            loss = criterion(model(inputs.to(device)), labels.to(device))
+            loss.backward()
+            optimizer.step()
+            
+        model.eval()
+        val_loss = sum(criterion(model(x.to(device)), y.to(device)).item() for x, y in val_dl) / len(val_dl)
+        
+        if val_loss < best_val:
+            best_val, epochs_no_improve, best_weights = val_loss, 0, model.state_dict()
+        else:
+            epochs_no_improve += 1
+            if epochs_no_improve >= 15: break
+            
+    model.load_state_dict(best_weights)
+    model.eval()
+    
+    all_preds = []
+    with torch.no_grad():
+        for inputs, _ in test_dl:
+            all_preds.extend(torch.max(model(inputs.to(device)), 1)[1].cpu().numpy())
+            
+    acc = accuracy_score(y_test, all_preds)
+    f1 = f1_score(y_test, all_preds, average='weighted')
+    
+    print(f"Visual-Only Accuracy: {acc:.4f} | F1: {f1:.4f}")
+    return acc, f1
+
+# ==========================================
+# 4. PLOT COMPARISON
+# ==========================================
+def plot_ablation_results(phys_acc, phys_f1, vis_acc, vis_f1, fusion_acc=0.82, fusion_f1=0.83):
+    print("\nGenerating Publication Ablation Chart...")
+    
+    models = ['Baseline 1\n(Physics Only)', 'Baseline 2\n(DINOv3 Only)', 'Proposed Model\n(Physics-Aware Fusion)']
+    acc_scores = [phys_acc, vis_acc, fusion_acc]
+    f1_scores = [phys_f1, vis_f1, fusion_f1]
+    
+    x = np.arange(len(models))
+    width = 0.35
+    
+    fig, ax = plt.subplots(figsize=(10, 6))
+    rects1 = ax.bar(x - width/2, acc_scores, width, label='Accuracy', color='#3498db')
+    rects2 = ax.bar(x + width/2, f1_scores, width, label='F1-Score (Weighted)', color='#2ecc71')
+    
+    ax.set_ylabel('Score (0.0 - 1.0)', fontsize=12)
+    ax.set_title('Ablation Study: Feature Fusion Performance Comparison', fontsize=14, fontweight='bold')
+    ax.set_xticks(x)
+    ax.set_xticklabels(models, fontsize=11)
+    ax.set_ylim(0, 1.0)
+    ax.legend(loc='lower right')
+    
+    # Add values on top of bars
+    for rects in [rects1, rects2]:
+        for rect in rects:
+            height = rect.get_height()
+            ax.annotate(f'{height:.2f}',
+                        xy=(rect.get_x() + rect.get_width() / 2, height),
+                        xytext=(0, 3), textcoords="offset points",
+                        ha='center', va='bottom', fontweight='bold')
+            
+    plt.grid(axis='y', linestyle='--', alpha=0.5)
+    plt.tight_layout()
+    plt.savefig('phase6_ablation_comparison.png', dpi=300)
+    plt.show()
+
+# ==========================================
+# EXECUTION
+# ==========================================
+if __name__ == '__main__':
+    # 1. Get exact data splits
+    X_p_train, X_p_test, X_v_train, X_v_val, X_v_test, y_v_train, y_v_val, y_test, _ = get_exact_splits()
+    
+    # Combine Train/Val for Random Forest (it prefers more data, doesn't overfit like NNs)
+    X_p_combined = np.vstack((X_p_train, X_p_test[:len(X_v_val)])) 
+    y_combined = np.concatenate((y_v_train, y_v_val))
+    
+    # 2. Run Baselines
+    phys_acc, phys_f1 = train_physics_baseline(X_p_combined, X_p_test, y_combined, y_test)
+    vis_acc, vis_f1 = train_visual_baseline(X_v_train, X_v_val, X_v_test, y_v_train, y_v_val, y_test)
+    
+    # 3. Plot against your Phase 6 Fusion results (Currently hardcoded to 0.82 / 0.83 from your output)
+    plot_ablation_results(phys_acc, phys_f1, vis_acc, vis_f1, fusion_acc=0.82, fusion_f1=0.83)
+### Outputs:
+Starting Baseline Ablation Study...
+
+--- Training Baseline 1: Physics-Only (Random Forest) ---
+Physics-Only Accuracy: 0.4466 | F1: 0.4466
+
+--- Training Baseline 2: Visual-Only (DINOv3) ---
+Visual-Only Accuracy: 0.7865 | F1: 0.7853
+
+Generating Publication Ablation Chart...
+
+<Figure size 1000x600 with 1 Axes>
+[IMAGE OUTPUT]
+
+========================================
+
+## Cell 3 (code)
+import os
+import glob  # <-- Added missing import here
+import random
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import numpy as np
+import pandas as pd
+from PIL import Image
+from torch.utils.data import Dataset, DataLoader
+from torchvision import transforms, models
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import LabelEncoder
+from sklearn.metrics import accuracy_score, f1_score
+
+# ==========================================
+# 0. REPRODUCIBILITY
+# ==========================================
+SEED = 42
+random.seed(SEED)
+np.random.seed(SEED)
+torch.manual_seed(SEED)
+if torch.cuda.is_available():
+    torch.cuda.manual_seed_all(SEED)
+
+print("Initializing ResNet-18 Baseline...")
+
+# ==========================================
+# 1. RAW IMAGE DATASET CLASS
+# ==========================================
+class RawImageDataset(Dataset):
+    def __init__(self, image_paths, labels, transform=None):
+        self.image_paths = image_paths
+        self.labels = torch.tensor(labels, dtype=torch.long)
+        self.transform = transform
+        
+    def __len__(self):
+        return len(self.image_paths)
+    
+    def __getitem__(self, idx):
+        # We must apply the same center crop logic from Phase 1/2
+        img = Image.open(self.image_paths[idx]).convert('RGB')
+        
+        # Center square crop (simulating Phase 2's exact view)
+        w, h = img.size
+        crop_size = min(w, h)
+        left, top = (w - crop_size)/2, (h - crop_size)/2
+        img = img.crop((left, top, left + crop_size, top + crop_size))
+        
+        if self.transform:
+            img = self.transform(img)
+            
+        return img, self.labels[idx]
+
+# ==========================================
+# 2. LOAD DATA & EXACT SPLITS
+# ==========================================
+def load_resnet_data(dataset_dir="Dataset"):
+    df_labels = pd.read_csv("final_labeled_dataset.csv")
+    
+    le = LabelEncoder()
+    le.fit(['Few', 'Medium', 'Large'])
+    
+    # Map filenames to their full paths on disk
+    all_paths = []
+    for ext in ["*.jpg", "*.jpeg", "*.png"]:
+        all_paths.extend(glob.glob(os.path.join(dataset_dir, "**", ext), recursive=True))
+        
+    path_dict = {os.path.basename(p): p for p in all_paths}
+    
+    valid_paths = []
+    valid_labels = []
+    
+    for _, row in df_labels.iterrows():
+        fname = row['filename']
+        if fname in path_dict:
+            valid_paths.append(path_dict[fname])
+            valid_labels.append(row['Contamination_Class'])
+            
+    y = le.transform(valid_labels)
+    X = np.array(valid_paths)
+    
+    # Exact 3-way split from Phase 6
+    X_temp, X_test, y_temp, y_test = train_test_split(X, y, test_size=0.20, stratify=y, random_state=SEED)
+    X_train, X_val, y_train, y_val = train_test_split(X_temp, y_temp, test_size=0.20, stratify=y_temp, random_state=SEED)
+    
+    return X_train, X_val, X_test, y_train, y_val, y_test
+
+# ==========================================
+# 3. TRAINING ROUTINE
+# ==========================================
+def train_resnet():
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    
+    # 1. Prepare Data
+    X_train, X_val, X_test, y_train, y_val, y_test = load_resnet_data()
+    
+    # Standard ImageNet Transforms
+    transform = transforms.Compose([
+        transforms.Resize((224, 224)),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+    ])
+    
+    train_dl = DataLoader(RawImageDataset(X_train, y_train, transform), batch_size=16, shuffle=True)
+    val_dl = DataLoader(RawImageDataset(X_val, y_val, transform), batch_size=16, shuffle=False)
+    test_dl = DataLoader(RawImageDataset(X_test, y_test, transform), batch_size=16, shuffle=False)
+    
+    # 2. Setup Pretrained ResNet-18
+    # We use ImageNet weights, but replace the final layer to output 3 classes
+    model = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1)
+    num_ftrs = model.fc.in_features
+    model.fc = nn.Linear(num_ftrs, 3) 
+    model = model.to(device)
+    
+    criterion = nn.CrossEntropyLoss()
+    # Smaller learning rate because we are fine-tuning a pretrained model
+    optimizer = optim.AdamW(model.parameters(), lr=1e-4, weight_decay=1e-4)
+    
+    # 3. Early Stopping Training Loop
+    best_val_loss = float('inf')
+    epochs_no_improve = 0
+    best_weights = None
+    
+    print("Training ResNet-18 (ImageNet Pretrained)...")
+    for epoch in range(50): # ResNet converges faster
+        model.train()
+        for inputs, labels in train_dl:
+            inputs, labels = inputs.to(device), labels.to(device)
+            optimizer.zero_grad()
+            loss = criterion(model(inputs), labels)
+            loss.backward()
+            optimizer.step()
+            
+        # Validation
+        model.eval()
+        val_loss = 0.0
+        with torch.no_grad():
+            for inputs, labels in val_dl:
+                val_loss += criterion(model(inputs.to(device)), labels.to(device)).item()
+        val_loss /= len(val_dl)
+        
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+            best_weights = model.state_dict()
+            epochs_no_improve = 0
+            print(f"Epoch {epoch:02d} | Val Loss: {val_loss:.4f} <-- BEST")
+        else:
+            epochs_no_improve += 1
+            
+        if epochs_no_improve >= 10:
+            print("Early Stopping Triggered.")
+            break
+            
+    # 4. Evaluate on Test Set
+    model.load_state_dict(best_weights)
+    model.eval()
+    
+    all_preds = []
+    with torch.no_grad():
+        for inputs, _ in test_dl:
+            outputs = model(inputs.to(device))
+            _, preds = torch.max(outputs, 1)
+            all_preds.extend(preds.cpu().numpy())
+            
+    acc = accuracy_score(y_test, all_preds)
+    f1 = f1_score(y_test, all_preds, average='weighted')
+    
+    print("\n" + "="*50)
+    print("RESNET-18 BASELINE RESULTS")
+    print("="*50)
+    print(f"Accuracy: {acc:.4f}")
+    print(f"F1-Score: {f1:.4f}")
+    
+    return acc, f1
+
+if __name__ == '__main__':
+    train_resnet()
+### Outputs:
+Initializing ResNet-18 Baseline...
+Training ResNet-18 (ImageNet Pretrained)...
+Epoch 00 | Val Loss: 0.6008 <-- BEST
+Epoch 01 | Val Loss: 0.5103 <-- BEST
+Early Stopping Triggered.
+
+==================================================
+RESNET-18 BASELINE RESULTS
+==================================================
+Accuracy: 0.7645
+F1-Score: 0.7615
+
+
+========================================
+
+## Cell 4 (code)
+%pip install shap
+### Outputs:
+Collecting shap
+  Downloading shap-0.52.0-cp312-abi3-win_amd64.whl.metadata (26 kB)
+Requirement already satisfied: numpy>=2 in c:\Users\sreeh\AppData\Local\Programs\Python\Python312\Lib\site-packages (from shap) (2.2.6)
+Requirement already satisfied: scipy in c:\Users\sreeh\AppData\Local\Programs\Python\Python312\Lib\site-packages (from shap) (1.15.1)
+Requirement already satisfied: scikit-learn in c:\Users\sreeh\AppData\Local\Programs\Python\Python312\Lib\site-packages (from shap) (1.6.1)
+Requirement already satisfied: pandas in c:\Users\sreeh\AppData\Local\Programs\Python\Python312\Lib\site-packages (from shap) (2.2.3)
+Requirement already satisfied: tqdm>=4.27.0 in C:\Users\sreeh\AppData\Roaming\Python\Python312\site-packages (from shap) (4.67.1)
+Requirement already satisfied: packaging>20.9 in C:\Users\sreeh\AppData\Roaming\Python\Python312\site-packages (from shap) (25.0)
+Collecting slicer==0.0.8 (from shap)
+  Using cached slicer-0.0.8-py3-none-any.whl.metadata (4.0 kB)
+Requirement already satisfied: numba in C:\Users\sreeh\AppData\Roaming\Python\Python312\site-packages (from shap) (0.61.2)
+Requirement already satisfied: llvmlite in C:\Users\sreeh\AppData\Roaming\Python\Python312\site-packages (from shap) (0.44.0)
+Requirement already satisfied: cloudpickle in c:\Users\sreeh\AppData\Local\Programs\Python\Python312\Lib\site-packages (from shap) (3.1.1)
+Requirement already satisfied: colorama in C:\Users\sreeh\AppData\Roaming\Python\Python312\site-packages (from tqdm>=4.27.0->shap) (0.4.6)
+Requirement already satisfied: python-dateutil>=2.8.2 in C:\Users\sreeh\AppData\Roaming\Python\Python312\site-packages (from pandas->shap) (2.9.0.post0)
+Requirement already satisfied: pytz>=2020.1 in c:\Users\sreeh\AppData\Local\Programs\Python\Python312\Lib\site-packages (from pandas->shap) (2025.1)
+Requirement already satisfied: tzdata>=2022.7 in c:\Users\sreeh\AppData\Local\Programs\Python\Python312\Lib\site-packages (from pandas->shap) (2025.1)
+Requirement already satisfied: six>=1.5 in C:\Users\sreeh\AppData\Roaming\Python\Python312\site-packages (from python-dateutil>=2.8.2->pandas->shap) (1.17.0)
+Requirement already satisfied: joblib>=1.2.0 in c:\Users\sreeh\AppData\Local\Programs\Python\Python312\Lib\site-packages (from scikit-learn->shap) (1.4.2)
+Requirement already satisfied: threadpoolctl>=3.1.0 in c:\Users\sreeh\AppData\Local\Programs\Python\Python312\Lib\site-packages (from scikit-learn->shap) (3.5.0)
+Downloading shap-0.52.0-cp312-abi3-win_amd64.whl (499 kB)
+Using cached slicer-0.0.8-py3-none-any.whl (15 kB)
+Installing collected packages: slicer, shap
+
+   -------------------- ------------------- 1/2 [shap]
+   ---------------------------------------- 2/2 [shap]
+
+Successfully installed shap-0.52.0 slicer-0.0.8
+Note: you may need to restart the kernel to use updated packages.
+
+
+[notice] A new release of pip is available: 26.0.1 -> 26.1.2
+[notice] To update, run: python.exe -m pip install --upgrade pip
+
+
+========================================
+
+## Cell 5 (code)
+import os
+import random
+import torch
+import torch.nn as nn
+import numpy as np
+import pandas as pd
+import shap
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import LabelEncoder
+import warnings
+warnings.filterwarnings('ignore')
+
+# ==========================================
+# 0. REPRODUCIBILITY (CRITICAL FIX #11)
+# ==========================================
+SEED = 42
+random.seed(SEED)
+np.random.seed(SEED)
+torch.manual_seed(SEED)
+if torch.cuda.is_available():
+    torch.cuda.manual_seed_all(SEED)
+    
+print(f"XAI Seed locked to {SEED} for reproducibility.")
+
+# ==========================================
+# 1. MODEL RECONSTRUCTION
+# ==========================================
+class PhysicsAwareHead(nn.Module):
+    def __init__(self, input_dim=779, num_classes=3): # 11 Physics + 768 Visual = 779
+        super(PhysicsAwareHead, self).__init__()
+        self.network = nn.Sequential(
+            nn.Linear(input_dim, 512), nn.BatchNorm1d(512), nn.ReLU(), nn.Dropout(0.4),
+            nn.Linear(512, 128), nn.BatchNorm1d(128), nn.ReLU(), nn.Dropout(0.3),
+            nn.Linear(128, num_classes)
+        )
+    def forward(self, x):
+        return self.network(x)
+
+# ==========================================
+# 2. LOAD DATA & EXACT SPLITS
+# ==========================================
+def load_data_for_shap():
+    print("Loading data for SHAP analysis...")
+    X = np.load("fused_features_scaled.npy")
+    df = pd.read_csv("final_labeled_dataset.csv")
+    
+    le = LabelEncoder()
+    le.fit(['Few', 'Medium', 'Large']) 
+    y = le.transform(df['Contamination_Class'].values)
+    
+    # Exact replicate of the Phase 6 splits
+    X_temp, X_test, y_temp, y_test = train_test_split(X, y, test_size=0.20, stratify=y, random_state=SEED)
+    X_train, _, _, _ = train_test_split(X_temp, y_temp, test_size=0.20, stratify=y_temp, random_state=SEED)
+    
+    return X_train, X_test, y_test
+
+# ==========================================
+# 3. ADVANCED SHAP PIPELINE
+# ==========================================
+def execute_advanced_shap():
+    print("\n--- Initializing Advanced Phase 7 XAI ---")
+    
+    # 1. Load Data
+    X_train, X_test, y_test = load_data_for_shap()
+    
+    # CRITICAL FIX #1: ALL 11 PHYSICS FEATURES IN EXACT ORDER
+    physics_features = [
+        'Physics: Avg Intensity', 'Physics: Density', 'Physics: Area Ratio', 
+        'Physics: Fiber Count', 'Physics: Largest Fiber Area', 'Physics: Mean Fiber Area', 
+        'Physics: Std Fiber Area', 'Physics: Largest Fiber Fraction', 
+        'Physics: Mean Fiber Length', 'Physics: Max Fiber Length', 'Physics: Mean Aspect Ratio'
+    ]
+    visual_features = [f'DINOv3_Dim_{i}' for i in range(768)]
+    feature_names = physics_features + visual_features
+    
+    # CRITICAL FIX #2: VERIFY ALIGNMENT
+    print(f"\nVerification Check:")
+    print(f"X_train Shape: {X_train.shape}")
+    print(f"Expected Features: {len(feature_names)}")
+    if X_train.shape[1] != len(feature_names):
+        print(f"WARNING: Dimension mismatch! Features in NPY ({X_train.shape[1]}) != Label Count ({len(feature_names)})")
+        # Fallback to dynamic naming if needed
+        feature_names = physics_features + [f'DINOv3_Dim_{i}' for i in range(X_train.shape[1] - 11)]
+    print(f"First 12 Features: {feature_names[:12]}\n")
+    
+    # 2. Setup Device & Model
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = PhysicsAwareHead(input_dim=X_train.shape[1], num_classes=3).to(device)
+    model.load_state_dict(torch.load("best_physics_aware_model.pth", map_location=device))
+    model.eval()
+
+    # CRITICAL FIX #10: REDUCE COMPUTATION COST (Sample 200)
+    sample_idx = np.random.choice(len(X_test), min(200, len(X_test)), replace=False)
+    X_test_sampled = X_test[sample_idx]
+    y_test_sampled = y_test[sample_idx]
+    
+    bg_idx = np.random.choice(len(X_train), min(100, len(X_train)), replace=False)
+    background_tensor = torch.tensor(X_train[bg_idx], dtype=torch.float32).to(device)
+    test_tensor = torch.tensor(X_test_sampled, dtype=torch.float32).to(device)
+
+    # 3. Execute DeepExplainer
+    print("Computing SHAP values (Optimized for 200 samples)...")
+    explainer = shap.DeepExplainer(model, background_tensor)
+    shap_values_list = explainer.shap_values(test_tensor)
+    
+    X_test_sampled_np = test_tensor.cpu().numpy()
+    
+    # Handle SHAP output format
+    if isinstance(shap_values_list, list):
+        shap_few, shap_medium, shap_large = shap_values_list[0], shap_values_list[1], shap_values_list[2]
+    else:
+        shap_few, shap_medium, shap_large = shap_values_list[:,:,0], shap_values_list[:,:,1], shap_values_list[:,:,2]
+
+    # CRITICAL FIX #12: SAVE OUTPUTS
+    np.save("shap_values_large.npy", shap_large)
+    np.save("shap_values_medium.npy", shap_medium)
+    np.save("shap_values_few.npy", shap_few)
+    print("SHAP arrays saved to disk.")
+
+    # ==========================================
+    # 4. PUBLICATION FIGURES GENERATION
+    # ==========================================
+    print("\nGenerating Publication Figures...")
+    
+    # --- FIGURE 1: EXPLAIN ALL CLASSES (CRITICAL FIX #3) ---
+    fig, axes = plt.subplots(1, 3, figsize=(24, 6))
+    plt.suptitle("Global Feature Importance Across Contamination Levels", fontsize=18, fontweight='bold', y=1.05)
+    
+    plt.subplot(1, 3, 1)
+    plt.title('Class: Few Contamination', fontsize=14)
+    shap.summary_plot(shap_few, X_test_sampled_np, feature_names=feature_names, max_display=10, plot_type="bar", show=False, color='#2ecc71')
+    
+    plt.subplot(1, 3, 2)
+    plt.title('Class: Medium Contamination', fontsize=14)
+    shap.summary_plot(shap_medium, X_test_sampled_np, feature_names=feature_names, max_display=10, plot_type="bar", show=False, color='#f1c40f')
+    
+    plt.subplot(1, 3, 3)
+    plt.title('Class: Large Contamination', fontsize=14)
+    shap.summary_plot(shap_large, X_test_sampled_np, feature_names=feature_names, max_display=10, plot_type="bar", show=False, color='#e74c3c')
+    
+    plt.tight_layout()
+    plt.savefig('xai_fig1_all_classes.png', dpi=300, bbox_inches='tight')
+    plt.close()
+
+    # --- FIGURE 2: PHYSICS-ONLY SHAP (IMPROVEMENT #6) ---
+    plt.figure(figsize=(10, 6))
+    plt.title('Physics Descriptors Importance (Class: Large Contamination)', fontsize=16, pad=15)
+    physics_shap_values = shap_large[:, :11]
+    shap.summary_plot(physics_shap_values, X_test_sampled_np[:, :11], feature_names=physics_features, show=False)
+    plt.savefig('xai_fig2_physics_only_beeswarm.png', dpi=300, bbox_inches='tight')
+    plt.close()
+
+    # --- FIGURE 3 & 4: CONTRIBUTION ANALYSIS (IMPROVEMENTS #4 & #7) ---
+    visual_shap_values = shap_large[:, 11:]
+    
+    phys_contrib = np.sum(np.mean(np.abs(physics_shap_values), axis=0))
+    vis_contrib = np.sum(np.mean(np.abs(visual_shap_values), axis=0))
+    total_contrib = phys_contrib + vis_contrib
+    
+    # Feature Groups
+    groups = {
+        'Intensity': np.mean(np.abs(shap_large[:, [0]])),
+        'Density': np.sum(np.mean(np.abs(shap_large[:, [1, 2, 3]]), axis=0)),
+        'Morphology': np.sum(np.mean(np.abs(shap_large[:, 4:11]), axis=0)),
+        'Visual (DINOv3)': vis_contrib
+    }
+    
+    fig, axes = plt.subplots(1, 2, figsize=(16, 6))
+    
+    # Plot 3: Modality Split
+    axes[0].pie([phys_contrib, vis_contrib], labels=[f'Physics\n({phys_contrib/total_contrib*100:.1f}%)', f'Visual\n({vis_contrib/total_contrib*100:.1f}%)'], 
+                autopct='%1.1f%%', colors=['#3498db', '#e67e22'], startangle=140, textprops={'fontsize': 14, 'weight': 'bold'})
+    axes[0].set_title('Macro Modality Contribution', fontsize=16, fontweight='bold')
+    
+    # Plot 4: Group Split
+    group_names = list(groups.keys())
+    group_vals = list(groups.values())
+    sns.barplot(x=group_vals, y=group_names, ax=axes[1], palette=['#9b59b6', '#34495e', '#16a085', '#e67e22'])
+    axes[1].set_title('Feature Group Importance', fontsize=16, fontweight='bold')
+    axes[1].set_xlabel('Mean |SHAP Value|')
+    
+    plt.tight_layout()
+    plt.savefig('xai_fig3_contribution_splits.png', dpi=300)
+    plt.close()
+
+    # --- FIGURE 5: PHYSICS CONTRIBUTION INDEX (PCI) (IMPROVEMENT #5) ---
+    physics_sum_per_sample = np.sum(np.abs(physics_shap_values), axis=1)
+    total_sum_per_sample = np.sum(np.abs(shap_large), axis=1)
+    pci = physics_sum_per_sample / (total_sum_per_sample + 1e-9)
+    
+    plt.figure(figsize=(10, 6))
+    sns.histplot(pci, bins=30, kde=True, color='teal')
+    plt.axvline(np.mean(pci), color='red', linestyle='--', label=f'Mean PCI = {np.mean(pci):.3f}')
+    plt.title('Physics Contribution Index (PCI) Distribution', fontsize=16, fontweight='bold')
+    plt.xlabel('PCI (Proportion of Prediction Driven by Physics)')
+    plt.ylabel('Frequency (Samples)')
+    plt.legend()
+    plt.savefig('xai_fig5_pci_distribution.png', dpi=300)
+    plt.close()
+
+    # --- FIGURE 6: LOCAL EXPLANATION WATERFALL (IMPROVEMENT #9) ---
+    # Find the most confident 'Large' prediction
+    with torch.no_grad():
+        preds = torch.softmax(model(test_tensor), dim=1).cpu().numpy()
+    
+    most_confident_large_idx = np.argmax(preds[:, 2])
+    
+    print(f"\nGenerating Waterfall for most confident Large sample (Index {most_confident_large_idx})...")
+    print(f"Confidence: {preds[most_confident_large_idx, 2]*100:.1f}%")
+    
+    # Constructing standard shap Explanation object for Waterfall
+    base_val = explainer.expected_value[2] if isinstance(explainer.expected_value, list) else explainer.expected_value
+    if isinstance(base_val, np.ndarray): base_val = base_val[0]
+        
+    explanation = shap.Explanation(
+        values=shap_large[most_confident_large_idx],
+        base_values=base_val,
+        data=X_test_sampled_np[most_confident_large_idx],
+        feature_names=feature_names
+    )
+    
+    plt.figure(figsize=(12, 8))
+    shap.waterfall_plot(explanation, max_display=15, show=False)
+    plt.title(f'Local Explanation: Most Confident "Large" Sample', fontsize=14, fontweight='bold', pad=20)
+    plt.tight_layout()
+    plt.savefig('xai_fig6_local_waterfall.png', dpi=300, bbox_inches='tight')
+    plt.close()
+
+    print("\n" + "="*50)
+    print("PHASE 7 COMPLETE: ALL XAI FIGURES GENERATED")
+    print("="*50)
+
+if __name__ == '__main__':
+    execute_advanced_shap()
+### Outputs:
+XAI Seed locked to 42 for reproducibility.
+
+--- Initializing Advanced Phase 7 XAI ---
+Loading data for SHAP analysis...
+
+Verification Check:
+X_train Shape: (2757, 775)
+Expected Features: 779
+WARNING: Dimension mismatch! Features in NPY (775) != Label Count (779)
+First 12 Features: ['Physics: Avg Intensity', 'Physics: Density', 'Physics: Area Ratio', 'Physics: Fiber Count', 'Physics: Largest Fiber Area', 'Physics: Mean Fiber Area', 'Physics: Std Fiber Area', 'Physics: Largest Fiber Fraction', 'Physics: Mean Fiber Length', 'Physics: Max Fiber Length', 'Physics: Mean Aspect Ratio', 'DINOv3_Dim_0']
+
+Computing SHAP values (Optimized for 200 samples)...
+SHAP arrays saved to disk.
+
+Generating Publication Figures...
+
+Generating Waterfall for most confident Large sample (Index 126)...
+Confidence: 100.0%
+
+==================================================
+PHASE 7 COMPLETE: ALL XAI FIGURES GENERATED
+==================================================
+
+
+========================================
+
+## Cell 6 (code)
+
+
+========================================
+

@@ -1,0 +1,62 @@
+--- Dataset: dinov3_filenames_mapping.csv ---
+Shape: (4309, 1)
+Columns: ['filename']
+Missing Values: 0
+==================================================
+
+--- Dataset: final_labeled_dataset.csv ---
+Shape: (4309, 17)
+Columns: ['filename', 'avg_intensity', 'density', 'area_ratio', 'fiber_count', 'largest_fiber_area', 'mean_fiber_area', 'std_fiber_area', 'largest_fiber_fraction', 'mean_fiber_length', 'max_fiber_length', 'mean_aspect_ratio', 'MCI', 'Contamination_Class', 'Prob_Few', 'Prob_Medium', 'Prob_Large']
+Missing Values: 0
+==================================================
+
+--- Dataset: fused_filenames_mapping.csv ---
+Shape: (4309, 1)
+Columns: ['filename']
+Missing Values: 0
+==================================================
+
+--- Dataset: physics_features.csv ---
+Shape: (4309, 12)
+Columns: ['filename', 'avg_intensity', 'density', 'area_ratio', 'fiber_count', 'largest_fiber_area', 'mean_fiber_area', 'std_fiber_area', 'largest_fiber_fraction', 'mean_fiber_length', 'max_fiber_length', 'mean_aspect_ratio']
+Missing Values: 0
+==================================================
+
+--- Dataset: physics_features_with_mci.csv ---
+Shape: (4309, 13)
+Columns: ['filename', 'avg_intensity', 'density', 'area_ratio', 'fiber_count', 'largest_fiber_area', 'mean_fiber_area', 'std_fiber_area', 'largest_fiber_fraction', 'mean_fiber_length', 'max_fiber_length', 'mean_aspect_ratio', 'MCI']
+Missing Values: 0
+==================================================
+
+--- Dataset: test_predictions.csv ---
+Shape: (862, 2)
+Columns: ['true_label', 'pred_label']
+Missing Values: 0
+==================================================
+
+--- Dataset: dinov3_filenames_mapping.csv ---
+Shape: (1292, 1)
+Columns: ['filename']
+Missing Values: 0
+==================================================
+
+--- Dataset: fused_filenames_mapping.csv ---
+Shape: (1292, 1)
+Columns: ['filename']
+Missing Values: 0
+==================================================
+
+--- Dataset: physics_features.csv ---
+Shape: (1292, 12)
+Columns: ['filename', 'avg_intensity', 'density', 'area_ratio', 'fiber_count', 'largest_fiber_area', 'mean_fiber_area', 'std_fiber_area', 'largest_fiber_fraction', 'mean_fiber_length', 'max_fiber_length', 'mean_aspect_ratio']
+Missing Values: 0
+==================================================
+
+--- Dataset: well_predictions.csv ---
+Shape: (1292, 4)
+Columns: ['Prediction', 'Few_Prob', 'Medium_Prob', 'Large_Prob']
+Label Distribution (Prediction):
+{'Few': 710, 'Large': 410, 'Medium': 172}
+Missing Values: 0
+==================================================
+

@@ -1,0 +1,436 @@
+--- Analysis of d:/Microplastic\phase4.ipynb ---
+
+## Cell 1 (markdown)
+# Phase 4 — Microplastic Contamination Index (MCI)
+
+## Objective
+Estimate the **Microplastic Contamination Index (MCI)** using image-derived physical features and a fuzzy inference system (ANFIS).
+
+## Input Features
+- Average Intensity (`avg_intensity`)
+- Density (`density`)
+- Area Ratio (`area_ratio`)
+- Mean Blob Area (`mean_blob_area`)
+
+## Processing Flow
+
+```text
+Physics Features
+    ├── avg_intensity
+    ├── density
+    ├── area_ratio
+    └── mean_blob_area
+            │
+            ▼
+ANFIS / Fuzzy Inference System
+            │
+            ▼
+MCI Score
+```
+
+## Output Range
+
+```text
+0.0 -------------------- 1.0
+```
+
+- **0.0** → Low contamination
+- **1.0** → High contamination
+
+## Example
+
+- Frame A → MCI = **0.12**
+- Frame B → MCI = **0.46**
+- Frame C → MCI = **0.88**
+
+========================================
+
+## Cell 2 (code)
+import numpy as np
+import pandas as pd
+import skfuzzy as fuzz
+from skfuzzy import control as ctrl
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# ==========================================
+# 1. DATA-DRIVEN FUZZY SETUP
+# ==========================================
+def build_fuzzy_system(df):
+    """
+    Builds a Data-Driven Fuzzy Inference System.
+    Uses the dataset's actual statistical distribution (min, median, max) 
+    to automatically define the 'Low', 'Medium', and 'High' membership curves.
+    """
+    print("Initializing Data-Driven Fuzzy Inference System...")
+
+    # Define Antecedents (Inputs) based on the min/max of the actual dataset
+    inputs = {}
+    # UPDATED: Changed 'mean_blob_area' to 'mean_fiber_area'
+    for feature in ['avg_intensity', 'density', 'area_ratio', 'mean_fiber_area']:
+        f_min = df[feature].min()
+        f_max = df[feature].max() + 1e-6 
+        inputs[feature] = ctrl.Antecedent(np.arange(f_min, f_max, (f_max - f_min)/100), feature)
+        
+        # Calculate percentiles for data-driven triangular membership functions
+        p25 = np.percentile(df[feature], 25)
+        p50 = np.percentile(df[feature], 50)
+        p75 = np.percentile(df[feature], 75)
+        
+        inputs[feature]['Low'] = fuzz.trimf(inputs[feature].universe, [f_min, f_min, p50])
+        inputs[feature]['Medium'] = fuzz.trimf(inputs[feature].universe, [p25, p50, p75])
+        inputs[feature]['High'] = fuzz.trimf(inputs[feature].universe, [p50, f_max, f_max])
+
+    # Define Consequent (Output: MCI from 0.0 to 1.0)
+    mci = ctrl.Consequent(np.arange(0, 1.01, 0.01), 'MCI')
+    mci['Low'] = fuzz.trimf(mci.universe, [0, 0, 0.5])
+    mci['Medium'] = fuzz.trimf(mci.universe, [0.25, 0.5, 0.75])
+    mci['High'] = fuzz.trimf(mci.universe, [0.5, 1, 1])
+
+    # ==========================================
+    # 2. FUZZY RULE BASE
+    # ==========================================
+    # UPDATED: Replaced 'mean_blob_area' with 'mean_fiber_area'
+    rule1 = ctrl.Rule(inputs['area_ratio']['High'] | inputs['density']['High'], mci['High'])
+    rule2 = ctrl.Rule(inputs['area_ratio']['Low'] & inputs['density']['Low'], mci['Low'])
+    
+    rule3 = ctrl.Rule(inputs['avg_intensity']['High'] & inputs['mean_fiber_area']['High'], mci['High'])
+    rule4 = ctrl.Rule(inputs['avg_intensity']['Low'] & inputs['mean_fiber_area']['Low'], mci['Low'])
+    
+    rule5 = ctrl.Rule(inputs['area_ratio']['Medium'] & inputs['density']['Medium'], mci['Medium'])
+    rule6 = ctrl.Rule(inputs['avg_intensity']['Medium'] & inputs['mean_fiber_area']['Medium'], mci['Medium'])
+    
+    # Edge case balancers
+    rule7 = ctrl.Rule(inputs['density']['High'] & inputs['mean_fiber_area']['Low'], mci['Medium']) 
+    rule8 = ctrl.Rule(inputs['area_ratio']['Low'] & inputs['avg_intensity']['High'], mci['Medium'])
+
+    # Build the simulator
+    mci_ctrl = ctrl.ControlSystem([rule1, rule2, rule3, rule4, rule5, rule6, rule7, rule8])
+    mci_sim = ctrl.ControlSystemSimulation(mci_ctrl)
+    
+    return mci_sim, inputs, mci
+
+# ==========================================
+# 3. EXECUTION & MCI CALCULATION
+# ==========================================
+def calculate_mci(csv_path="physics_features.csv", output_csv="physics_features_with_mci.csv"):
+    df = pd.read_csv(csv_path)
+    
+    # Build the FIS
+    mci_sim, fuzzy_inputs, fuzzy_output = build_fuzzy_system(df)
+    
+    print(f"Calculating MCI for {len(df)} frames...")
+    mci_scores = []
+    
+    for index, row in df.iterrows():
+        # Load the 4 inputs into the fuzzy simulator
+        mci_sim.input['avg_intensity'] = row['avg_intensity']
+        mci_sim.input['density'] = row['density']
+        mci_sim.input['area_ratio'] = row['area_ratio']
+        # UPDATED
+        mci_sim.input['mean_fiber_area'] = row['mean_fiber_area']
+        
+        # Compute the result
+        try:
+            mci_sim.compute()
+            score = mci_sim.output['MCI']
+        except Exception:
+            # Fallback if an extreme outlier breaks the universe bounds
+            score = 0.5 
+            
+        mci_scores.append(score)
+        
+    df['MCI'] = mci_scores
+    
+    # Save the updated dataframe
+    df.to_csv(output_csv, index=False)
+    
+    print("="*50)
+    print("PHASE 4 COMPLETE")
+    print("="*50)
+    print(f"MCI scores appended and saved to: '{output_csv}'")
+    
+    # Print a few examples
+    print("\nExamples:")
+    sample = df.sample(3)
+    for _, r in sample.iterrows():
+        print(f"Frame {r['filename']} -> MCI = {r['MCI']:.2f}")
+        
+    return df, fuzzy_inputs, fuzzy_output
+
+# ==========================================
+# 4. VISUALIZATION SUITE
+# ==========================================
+def plot_phase4_analytics(df, fuzzy_inputs, fuzzy_output):
+    print("\nGenerating Phase 4 Analytics Plots...")
+    
+    plt.figure(figsize=(18, 10))
+    
+    # Plot 1: The Output Membership Function
+    plt.subplot(2, 2, 1)
+    for label in ['Low', 'Medium', 'High']:
+        plt.plot(fuzzy_output.universe, fuzzy_output[label].mf, label=label, linewidth=2)
+    plt.title('Fuzzy Membership Functions: MCI Output', fontsize=14)
+    plt.xlabel('Microplastic Contamination Index (0.0 - 1.0)')
+    plt.ylabel('Membership Degree')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+
+    # Plot 2: Example Input Membership Function (Area Ratio)
+    plt.subplot(2, 2, 2)
+    area_ratio_input = fuzzy_inputs['area_ratio']
+    for label in ['Low', 'Medium', 'High']:
+        plt.plot(area_ratio_input.universe, area_ratio_input[label].mf, label=label, linewidth=2)
+    plt.title('Data-Driven Membership: Area Ratio', fontsize=14)
+    plt.xlabel('Area Ratio')
+    plt.ylabel('Membership Degree')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+
+    # Plot 3: Final MCI Score Distribution
+    plt.subplot(2, 2, (3, 4))
+    sns.histplot(df['MCI'], bins=40, kde=True, color='indigo')
+    plt.title('Distribution of Computed MCI Scores', fontsize=14)
+    plt.xlabel('MCI Score')
+    plt.ylabel('Number of Frames')
+    
+    plt.axvline(0.33, color='r', linestyle='--', label='Lower 33% Boundary')
+    plt.axvline(0.66, color='b', linestyle='--', label='Upper 33% Boundary')
+    plt.legend()
+
+    plt.tight_layout()
+    plt.savefig('phase4_mci_analytics.png', dpi=300)
+    plt.show()
+
+# ==========================================
+# EXECUTION
+# ==========================================
+if __name__ == '__main__':
+    df_mci, f_inputs, f_output = calculate_mci(
+        csv_path="physics_features.csv", 
+        output_csv="physics_features_with_mci.csv"
+    )
+    
+    if df_mci is not None:
+        plot_phase4_analytics(df_mci, f_inputs, f_output)
+### Outputs:
+Initializing Data-Driven Fuzzy Inference System...
+Calculating MCI for 4309 frames...
+==================================================
+PHASE 4 COMPLETE
+==================================================
+MCI scores appended and saved to: 'physics_features_with_mci.csv'
+
+Examples:
+Frame medmp_frame_4285.jpg -> MCI = 0.53
+Frame fewmp_frame_4040.jpg -> MCI = 0.38
+Frame fewmp_frame_3450.jpg -> MCI = 0.67
+
+Generating Phase 4 Analytics Plots...
+
+<Figure size 1800x1000 with 3 Axes>
+[IMAGE OUTPUT]
+
+========================================
+
+## Cell 3 (markdown)
+# Phase 5
+
+========================================
+
+## Cell 4 (code)
+import pandas as pd
+import numpy as np
+import skfuzzy as fuzz
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# ==========================================
+# 1. LABEL & MEMBERSHIP GENERATION
+# ==========================================
+def generate_labels_and_memberships(input_csv="physics_features_with_mci.csv", output_csv="final_labeled_dataset.csv"):
+    """
+    Executes Phase 5: 
+    1. Converts continuous MCI into balanced classes (Few, Medium, Large) via Terciles.
+    2. Calculates the exact Fuzzy Membership probabilities for soft-label training.
+    """
+    print("Initializing Phase 5: Label & Membership Generation...\n")
+    
+    try:
+        df = pd.read_csv(input_csv)
+    except FileNotFoundError:
+        print(f"Error: {input_csv} not found. Run Phase 4 first.")
+        return None
+
+    if 'MCI' not in df.columns:
+        print("Error: 'MCI' column missing.")
+        return None
+
+    # ---------------------------------------------------------
+    # PART A: Balanced Discrete Labels (Terciles)
+    # ---------------------------------------------------------
+    mci_array = df['MCI'].values
+    
+    # Add microscopic noise to handle duplicate zeros (common in clean controlled samples)
+    # This allows pandas qcut to create perfectly even buckets
+    if len(np.unique(mci_array)) < len(mci_array):
+        mci_array_noisy = mci_array + np.random.uniform(-1e-6, 1e-6, size=len(mci_array))
+    else:
+        mci_array_noisy = mci_array
+
+    # 33.33% and 66.66% percentiles
+    p33 = np.percentile(mci_array, 33.33)
+    p66 = np.percentile(mci_array, 66.66)
+    
+    # Generate balanced hard labels
+    df['Contamination_Class'] = pd.qcut(mci_array_noisy, q=3, labels=['Few', 'Medium', 'Large'])
+
+    # ---------------------------------------------------------
+    # PART B: Fuzzy Membership Probabilities (Soft Labels)
+    # ---------------------------------------------------------
+    # Recreate the MCI output universe from Phase 4
+    mci_universe = np.arange(0, 1.01, 0.01)
+    mf_few = fuzz.trimf(mci_universe, [0, 0, 0.5])
+    mf_medium = fuzz.trimf(mci_universe, [0.25, 0.5, 0.75])
+    mf_large = fuzz.trimf(mci_universe, [0.5, 1, 1])
+
+    prob_few, prob_medium, prob_large = [], [], []
+
+    for score in df['MCI']:
+        # Extract the exact membership degree for the specific MCI score
+        p_f = fuzz.interp_membership(mci_universe, mf_few, score)
+        p_m = fuzz.interp_membership(mci_universe, mf_medium, score)
+        p_l = fuzz.interp_membership(mci_universe, mf_large, score)
+        
+        # Normalize so they sum to 1.0 (standard probability distribution)
+        total = p_f + p_m + p_l
+        if total > 0:
+            prob_few.append(p_f / total)
+            prob_medium.append(p_m / total)
+            prob_large.append(p_l / total)
+        else:
+            prob_few.append(1.0) # Default fallback for absolute zero
+            prob_medium.append(0.0)
+            prob_large.append(0.0)
+
+    df['Prob_Few'] = prob_few
+    df['Prob_Medium'] = prob_medium
+    df['Prob_Large'] = prob_large
+
+    # Save to disk
+    df.to_csv(output_csv, index=False)
+    
+    print("="*50)
+    print("PHASE 5 COMPLETE")
+    print("="*50)
+    print(f"Data-Driven Tercile Boundaries -> Lower: {p33:.3f} | Upper: {p66:.3f}")
+    print(f"Labels and Soft Probabilities saved to: '{output_csv}'\n")
+    
+    # Print examples perfectly matching your blueprint
+    print("Blueprint Examples:")
+    sample = df.sample(3)
+    for _, r in sample.iterrows():
+        print(f"Sample {r['filename']} -> Class: {r['Contamination_Class']} (MCI: {r['MCI']:.3f})")
+        print(f"   Few    = {r['Prob_Few']:.2f}")
+        print(f"   Medium = {r['Prob_Medium']:.2f}")
+        print(f"   Large  = {r['Prob_Large']:.2f}\n")
+        
+    return df, p33, p66
+
+# ==========================================
+# 2. VISUALIZATION SUITE
+# ==========================================
+def plot_phase5_analytics(df, p33, p66):
+    print("Generating Phase 5 Analytics Plots...")
+    
+    fig = plt.figure(figsize=(18, 6))
+    
+    # Plot 1: Class Balance Verification
+    plt.subplot(1, 3, 1)
+    class_counts = df['Contamination_Class'].value_counts().reindex(['Few', 'Medium', 'Large'])
+    sns.barplot(x=class_counts.index, y=class_counts.values, palette=['#2ecc71', '#f1c40f', '#e74c3c'])
+    plt.title('A. Final Dataset Class Balance', fontsize=14)
+    plt.xlabel('Contamination Class')
+    plt.ylabel('Number of Samples')
+    for i, count in enumerate(class_counts.values):
+        plt.text(i, count + 1, str(count), ha='center', va='bottom', fontweight='bold')
+
+    # Plot 2: Tercile Boundaries on the MCI Distribution
+    plt.subplot(1, 3, 2)
+    sns.histplot(df['MCI'], bins=40, kde=True, color='indigo', element='step')
+    plt.axvspan(df['MCI'].min(), p33, color='green', alpha=0.1, label='Few')
+    plt.axvspan(p33, p66, color='yellow', alpha=0.1, label='Medium')
+    plt.axvspan(p66, df['MCI'].max(), color='red', alpha=0.1, label='Large')
+    plt.axvline(p33, color='k', linestyle='--', linewidth=2)
+    plt.axvline(p66, color='k', linestyle='--', linewidth=2)
+    plt.title('B. MCI Distribution with Tercile Splits', fontsize=14)
+    plt.xlabel('Microplastic Contamination Index (MCI)')
+    plt.legend()
+
+    # Plot 3: Soft Label Probabilities across MCI
+    plt.subplot(1, 3, 3)
+    # Sort by MCI to plot smooth curves
+    df_sorted = df.sort_values(by='MCI')
+    plt.plot(df_sorted['MCI'], df_sorted['Prob_Few'], label='Few Prob', color='#2ecc71', linewidth=2)
+    plt.plot(df_sorted['MCI'], df_sorted['Prob_Medium'], label='Medium Prob', color='#f1c40f', linewidth=2)
+    plt.plot(df_sorted['MCI'], df_sorted['Prob_Large'], label='Large Prob', color='#e74c3c', linewidth=2)
+    plt.title('C. Extracted Soft Labels (Fuzzy Probabilities)', fontsize=14)
+    plt.xlabel('MCI Score')
+    plt.ylabel('Probability Output (0.0 - 1.0)')
+    plt.legend()
+
+    plt.tight_layout()
+    plt.savefig('phase5_labels_and_fuzzy.png', dpi=300)
+    plt.show()
+
+# ==========================================
+# EXECUTION
+# ==========================================
+if __name__ == '__main__':
+    result = generate_labels_and_memberships()
+    if result is not None:
+        df_labeled, p33_val, p66_val = result
+        plot_phase5_analytics(df_labeled, p33_val, p66_val)
+### Outputs:
+Initializing Phase 5: Label & Membership Generation...
+
+==================================================
+PHASE 5 COMPLETE
+==================================================
+Data-Driven Tercile Boundaries -> Lower: 0.347 | Upper: 0.551
+Labels and Soft Probabilities saved to: 'final_labeled_dataset.csv'
+
+Blueprint Examples:
+Sample medmp_frame_0435.jpg -> Class: Medium (MCI: 0.439)
+   Few    = 0.14
+   Medium = 0.86
+   Large  = 0.00
+
+Sample medmp_frame_2155.jpg -> Class: Few (MCI: 0.218)
+   Few    = 1.00
+   Medium = 0.00
+   Large  = 0.00
+
+Sample largemp_frame_4985.jpg -> Class: Few (MCI: 0.182)
+   Few    = 1.00
+   Medium = 0.00
+   Large  = 0.00
+
+Generating Phase 5 Analytics Plots...
+
+C:\Users\sreeh\AppData\Local\Temp\ipykernel_35732\1229571150.py:110: FutureWarning: 
+
+Passing `palette` without assigning `hue` is deprecated and will be removed in v0.14.0. Assign the `x` variable to `hue` and set `legend=False` for the same effect.
+
+  sns.barplot(x=class_counts.index, y=class_counts.values, palette=['#2ecc71', '#f1c40f', '#e74c3c'])
+
+<Figure size 1800x600 with 3 Axes>
+[IMAGE OUTPUT]
+
+========================================
+
+## Cell 5 (code)
+
+
+========================================
+

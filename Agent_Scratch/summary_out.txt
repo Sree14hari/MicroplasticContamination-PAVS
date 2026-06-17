@@ -1,0 +1,306 @@
+
+==================================================
+SUMMARY OF phase1.ipynb.txt
+==================================================
+# Phase 1 — UV Fluorescence Feature Extraction
+
+### Input
+- Raw UV fluorescence image/frame
+
+### OpenCV Preprocessing
+1. Convert image to grayscale
+2. Apply Otsu thresholding
+3. Perform morphological opening
+4. Perform morphological closing
+
+### Physics-Based Feature Extraction
+The following features are extracted from the processed binary image:
+
+- **avg_intensity** — Average fluorescence intensity
+- **density** — Fraction of fluorescent pixels
+- **area_ratio** — Ratio of fluorescent area to total image area
+- **blob_count** — Number of detected fluorescent regions
+- **largest_blob_area** — Area of the largest detected blob
+- **mean_blob_area** — Average area of all blobs
+- **std_blob_area** — Standard deviation of blob areas
+
+### Output
+- Store extracted features in **physics_features.csv**
+--------------------
+Found 4309 images
+Saved:
+Samples: 4309
+
+==================================================
+SUMMARY OF phase2.ipynb.txt
+==================================================
+# Phase 2 — Self-Supervised Visual Features
+
+- **Input:** Raw UV frame image.
+- Feed the image into **DINOv3 ConvNeXt Tiny**.
+  - Model: `facebook/dinov3-convnext-tiny-pretrain-lvd1689m`
+- The pretrained self-supervised model extracts high-level visual representations.
+- Generate a **768-dimensional feature embedding** for each UV frame.
+- Store the resulting embeddings for downstream processing.
+- **Output file:** `dinov3_embeddings.npy`
+  - Contains the 768-D feature vectors for all processed frames.
+
+### Pipeline Flow
+
+1. Load raw UV frame.
+2. Preprocess image according to DINOv3 requirements.
+3. Pass image through DINOv3 ConvNeXt Tiny encoder.
+4. Extract the 768-D embedding from the model output.
+5. Save embeddings to `dinov3_embeddings.npy`.
+--------------------
+Found 4309 images for Phase 2 Extraction.
+
+==================================================
+SUMMARY OF phase3.ipynb.txt
+==================================================
+# Phase 3 — Feature Fusion
+
+### Objective
+Combine handcrafted physics-based features with self-supervised DINOv3 visual embeddings to create a unified feature representation that captures both domain-specific and visual information.
+
+### Inputs
+- **Physics Features:** 7–8 engineered features extracted from UV sensor measurements.
+- **DINOv3 Features:** 768-dimensional visual embeddings obtained from Phase 2.
+
+### Fusion Process
+1. Extract physics-based features.
+2. Load corresponding DINOv3 embeddings.
+3. Concatenate both feature sets into a single vector.
+4. Apply feature standardization using `StandardScaler`.
+5. Generate the final normalized fusion feature space.
+
+### Feature Dimensions
+| Feature Source | Dimension |
+|--------------|------------|
+| Physics Features | 7–8 |
+| DINOv3 Embeddings | 768 |
+| Fusion Vector | 775–776 |
+| Standardized Fusion Vector | 775–776 |
+
+### Benefits of Fusion
+- Integrates **physical characteristics** and **visual representations**.
+- Preserves domain knowledge from engineered features.
+- Enhances discriminative power for downstream learning.
+- Improves robustness compared to using either feature set alone.
+- Creates a richer feature space for anomaly detection, clustering, and classification.
+
+### Pipeline Flow
+
+`Physics Features (7–8) + DINOv3 Embeddings (768) → Feature Concatenation → Fusion Vector (775–776) → StandardScaler → Fusion Feature Space`
+
+### Output
+- **Fusion Feature Matrix:** Standardized combined feature representation.
+- **Purpose:** Input for clustering, anomaly detection, dimensionality reduction, and downstream machine learning models.
+--------------------
+Alignment Successful: 4309 matching frames found.
+Raw Fusion Matrix Shape: (4309, 775) (7 Physics + 768 DINOv3)
+
+==================================================
+SUMMARY OF phase4.ipynb.txt
+==================================================
+# Phase 4 — Microplastic Contamination Index (MCI)
+
+## Objective
+Estimate the **Microplastic Contamination Index (MCI)** using image-derived physical features and a fuzzy inference system (ANFIS).
+
+## Input Features
+- Average Intensity (`avg_intensity`)
+- Density (`density`)
+- Area Ratio (`area_ratio`)
+- Mean Blob Area (`mean_blob_area`)
+
+## Processing Flow
+
+```text
+Physics Features
+    ├── avg_intensity
+    ├── density
+    ├── area_ratio
+    └── mean_blob_area
+            │
+            ▼
+ANFIS / Fuzzy Inference System
+            │
+            ▼
+MCI Score
+```
+
+## Output Range
+
+```text
+0.0 -------------------- 1.0
+```
+
+- **0.0** → Low contamination
+- **1.0** → High contamination
+
+## Example
+
+- Frame A → MCI = **0.12**
+- Frame B → MCI = **0.46**
+- Frame C → MCI = **0.88**
+--------------------
+# Phase 5
+--------------------
+
+==================================================
+SUMMARY OF phase6.ipynb.txt
+==================================================
+Total Samples:   4309
+Epoch 000/150 | Train Loss: 0.6264 Acc: 0.6899 | Val Loss: 0.5639 Acc: 0.7174 <-- BEST
+Epoch 001/150 | Train Loss: 0.5551 Acc: 0.7251 | Val Loss: 0.5476 Acc: 0.7058 <-- BEST
+Epoch 002/150 | Train Loss: 0.5181 Acc: 0.7428 | Val Loss: 0.4838 Acc: 0.7493 <-- BEST
+Epoch 004/150 | Train Loss: 0.4942 Acc: 0.7588 | Val Loss: 0.4645 Acc: 0.7884 <-- BEST
+Epoch 005/150 | Train Loss: 0.4936 Acc: 0.7566 | Val Loss: 0.4712 Acc: 0.7623
+Epoch 006/150 | Train Loss: 0.4732 Acc: 0.7777 | Val Loss: 0.4428 Acc: 0.7710 <-- BEST
+Epoch 009/150 | Train Loss: 0.4473 Acc: 0.7936 | Val Loss: 0.4400 Acc: 0.8014 <-- BEST
+Epoch 010/150 | Train Loss: 0.4453 Acc: 0.7943 | Val Loss: 0.4340 Acc: 0.7739 <-- BEST
+Epoch 011/150 | Train Loss: 0.4353 Acc: 0.7940 | Val Loss: 0.4312 Acc: 0.8058 <-- BEST
+Epoch 012/150 | Train Loss: 0.4352 Acc: 0.8016 | Val Loss: 0.4095 Acc: 0.8232 <-- BEST
+Epoch 014/150 | Train Loss: 0.4217 Acc: 0.8027 | Val Loss: 0.4060 Acc: 0.8261 <-- BEST
+Epoch 015/150 | Train Loss: 0.3979 Acc: 0.8219 | Val Loss: 0.4064 Acc: 0.8101
+Epoch 018/150 | Train Loss: 0.3908 Acc: 0.8248 | Val Loss: 0.3879 Acc: 0.8348 <-- BEST
+Epoch 019/150 | Train Loss: 0.3731 Acc: 0.8371 | Val Loss: 0.3752 Acc: 0.8464 <-- BEST
+Epoch 020/150 | Train Loss: 0.3626 Acc: 0.8375 | Val Loss: 0.4008 Acc: 0.8261
+Epoch 025/150 | Train Loss: 0.3450 Acc: 0.8524 | Val Loss: 0.3817 Acc: 0.8304
+Epoch 026/150 | Train Loss: 0.3651 Acc: 0.8458 | Val Loss: 0.3694 Acc: 0.8391 <-- BEST
+Epoch 027/150 | Train Loss: 0.3462 Acc: 0.8429 | Val Loss: 0.3671 Acc: 0.8406 <-- BEST
+Epoch 029/150 | Train Loss: 0.3402 Acc: 0.8455 | Val Loss: 0.3629 Acc: 0.8493 <-- BEST
+Epoch 030/150 | Train Loss: 0.3197 Acc: 0.8640 | Val Loss: 0.3654 Acc: 0.8406
+Epoch 032/150 | Train Loss: 0.3149 Acc: 0.8651 | Val Loss: 0.3545 Acc: 0.8464 <-- BEST
+Epoch 035/150 | Train Loss: 0.3145 Acc: 0.8593 | Val Loss: 0.3593 Acc: 0.8449
+Epoch 037/150 | Train Loss: 0.3050 Acc: 0.8687 | Val Loss: 0.3495 Acc: 0.8536 <-- BEST
+Epoch 038/150 | Train Loss: 0.3108 Acc: 0.8618 | Val Loss: 0.3440 Acc: 0.8493 <-- BEST
+Epoch 040/150 | Train Loss: 0.2909 Acc: 0.8836 | Val Loss: 0.3668 Acc: 0.8449
+Epoch 041/150 | Train Loss: 0.2882 Acc: 0.8705 | Val Loss: 0.3428 Acc: 0.8551 <-- BEST
+Epoch 043/150 | Train Loss: 0.2796 Acc: 0.8763 | Val Loss: 0.3404 Acc: 0.8594 <-- BEST
+Epoch 045/150 | Train Loss: 0.2844 Acc: 0.8760 | Val Loss: 0.3550 Acc: 0.8478
+Epoch 050/150 | Train Loss: 0.2584 Acc: 0.8915 | Val Loss: 0.3427 Acc: 0.8594
+Epoch 055/150 | Train Loss: 0.2687 Acc: 0.8865 | Val Loss: 0.3523 Acc: 0.8594
+Epoch 060/150 | Train Loss: 0.2445 Acc: 0.8948 | Val Loss: 0.3831 Acc: 0.8478
+Epoch 065/150 | Train Loss: 0.2266 Acc: 0.9108 | Val Loss: 0.3801 Acc: 0.8464
+Epoch 070/150 | Train Loss: 0.2336 Acc: 0.8948 | Val Loss: 0.3734 Acc: 0.8391
+Training Complete. Best Validation Loss: 0.3404 | Best Validation Acc: 0.8594
+Physics-Only Accuracy: 0.4466 | F1: 0.4466
+Visual-Only Accuracy: 0.7865 | F1: 0.7853
+Epoch 00 | Val Loss: 0.6008 <-- BEST
+Epoch 01 | Val Loss: 0.5103 <-- BEST
+X_train Shape: (2757, 775)
+Computing SHAP values (Optimized for 200 samples)...
+SHAP arrays saved to disk.
+
+==================================================
+SUMMARY OF test.ipynb.txt
+==================================================
+
+==================================================
+SUMMARY OF WLL PHASE_phase1.ipynb.txt
+==================================================
+# Phase 1 — UV Fluorescence Feature Extraction
+
+### Input
+- Raw UV fluorescence image/frame
+
+### OpenCV Preprocessing
+1. Convert image to grayscale
+2. Apply Otsu thresholding
+3. Perform morphological opening
+4. Perform morphological closing
+
+### Physics-Based Feature Extraction
+The following features are extracted from the processed binary image:
+
+- **avg_intensity** — Average fluorescence intensity
+- **density** — Fraction of fluorescent pixels
+- **area_ratio** — Ratio of fluorescent area to total image area
+- **blob_count** — Number of detected fluorescent regions
+- **largest_blob_area** — Area of the largest detected blob
+- **mean_blob_area** — Average area of all blobs
+- **std_blob_area** — Standard deviation of blob areas
+
+### Output
+- Store extracted features in **physics_features.csv**
+--------------------
+Found 1292 images
+Saved:
+Samples: 1292
+
+==================================================
+SUMMARY OF WLL PHASE_phase2.ipynb.txt
+==================================================
+# Phase 2 — Self-Supervised Visual Features
+
+- **Input:** Raw UV frame image.
+- Feed the image into **DINOv3 ConvNeXt Tiny**.
+  - Model: `facebook/dinov3-convnext-tiny-pretrain-lvd1689m`
+- The pretrained self-supervised model extracts high-level visual representations.
+- Generate a **768-dimensional feature embedding** for each UV frame.
+- Store the resulting embeddings for downstream processing.
+- **Output file:** `dinov3_embeddings.npy`
+  - Contains the 768-D feature vectors for all processed frames.
+
+### Pipeline Flow
+
+1. Load raw UV frame.
+2. Preprocess image according to DINOv3 requirements.
+3. Pass image through DINOv3 ConvNeXt Tiny encoder.
+4. Extract the 768-D embedding from the model output.
+5. Save embeddings to `dinov3_embeddings.npy`.
+--------------------
+Found 1292 images for Phase 2 Extraction.
+
+==================================================
+SUMMARY OF WLL PHASE_phase3.ipynb.txt
+==================================================
+# Phase 3 — Feature Fusion
+
+### Objective
+Combine handcrafted physics-based features with self-supervised DINOv3 visual embeddings to create a unified feature representation that captures both domain-specific and visual information.
+
+### Inputs
+- **Physics Features:** 7–8 engineered features extracted from UV sensor measurements.
+- **DINOv3 Features:** 768-dimensional visual embeddings obtained from Phase 2.
+
+### Fusion Process
+1. Extract physics-based features.
+2. Load corresponding DINOv3 embeddings.
+3. Concatenate both feature sets into a single vector.
+4. Apply feature standardization using `StandardScaler`.
+5. Generate the final normalized fusion feature space.
+
+### Feature Dimensions
+| Feature Source | Dimension |
+|--------------|------------|
+| Physics Features | 7–8 |
+| DINOv3 Embeddings | 768 |
+| Fusion Vector | 775–776 |
+| Standardized Fusion Vector | 775–776 |
+
+### Benefits of Fusion
+- Integrates **physical characteristics** and **visual representations**.
+- Preserves domain knowledge from engineered features.
+- Enhances discriminative power for downstream learning.
+- Improves robustness compared to using either feature set alone.
+- Creates a richer feature space for anomaly detection, clustering, and classification.
+
+### Pipeline Flow
+
+`Physics Features (7–8) + DINOv3 Embeddings (768) → Feature Concatenation → Fusion Vector (775–776) → StandardScaler → Fusion Feature Space`
+
+### Output
+- **Fusion Feature Matrix:** Standardized combined feature representation.
+- **Purpose:** Input for clustering, anomaly detection, dimensionality reduction, and downstream machine learning models.
+--------------------
+Alignment Successful: 1292 matching frames found.
+Raw Fusion Matrix Shape: (1292, 775) (7 Physics + 768 DINOv3)
+
+==================================================
+SUMMARY OF WLL_PHASE_TESTING.IPYNB.txt
+==================================================
+Well dataset shape: (1292, 775)
+Saved:

@@ -1,0 +1,183 @@
+--- Analysis of d:/Microplastic/WLL PHASE/TESTING.IPYNB ---
+
+## Cell 1 (code)
+import torch
+import torch.nn as nn
+import numpy as np
+import pandas as pd
+from collections import Counter
+
+# ==========================================
+# MODEL
+# ==========================================
+class PhysicsAwareHead(nn.Module):
+    def __init__(self, input_dim=775, num_classes=3):
+        super().__init__()
+
+        self.network = nn.Sequential(
+            nn.Linear(input_dim, 512),
+            nn.BatchNorm1d(512),
+            nn.ReLU(),
+            nn.Dropout(0.4),
+
+            nn.Linear(512, 128),
+            nn.BatchNorm1d(128),
+            nn.ReLU(),
+            nn.Dropout(0.3),
+
+            nn.Linear(128, num_classes)
+        )
+
+    def forward(self, x):
+        return self.network(x)
+
+# ==========================================
+# LOAD MODEL
+# ==========================================
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+model = PhysicsAwareHead(
+    input_dim=775,
+    num_classes=3
+).to(device)
+
+model.load_state_dict(
+    torch.load(
+        r"D:\Microplastic\best_physics_aware_model.pth",
+        map_location=device
+    )
+)
+
+model.eval()
+
+print("Model loaded successfully.")
+
+# ==========================================
+# LOAD WELL FEATURES
+# ==========================================
+
+X_well = np.load("fused_features_scaled.npy")
+
+print("Well dataset shape:", X_well.shape)
+
+# ==========================================
+# INFERENCE
+# ==========================================
+
+with torch.no_grad():
+
+    inputs = torch.tensor(
+        X_well,
+        dtype=torch.float32
+    ).to(device)
+
+    logits = model(inputs)
+
+    probs = torch.softmax(logits, dim=1)
+
+    preds = torch.argmax(probs, dim=1)
+
+# ==========================================
+# LABEL MAP
+# ==========================================
+
+label_map = {
+    0: "Few",
+    1: "Large",
+    2: "Medium"
+}
+
+pred_labels = [
+    label_map[int(x)]
+    for x in preds.cpu().numpy()
+]
+
+# ==========================================
+# SAVE FRAME RESULTS
+# ==========================================
+
+few_prob = probs[:,0].cpu().numpy()
+large_prob = probs[:,1].cpu().numpy()
+medium_prob = probs[:,2].cpu().numpy()
+
+results = pd.DataFrame({
+    "Prediction": pred_labels,
+    "Few_Prob": few_prob,
+    "Medium_Prob": medium_prob,
+    "Large_Prob": large_prob
+})
+
+results.to_csv(
+    "well_predictions.csv",
+    index=False
+)
+
+print("\nSaved:")
+print("well_predictions.csv")
+
+# ==========================================
+# SAMPLE LEVEL DECISION
+# ==========================================
+
+counts = Counter(pred_labels)
+
+total = len(pred_labels)
+
+print("\n==========================")
+print("WELL SAMPLE RESULT")
+print("==========================")
+
+for cls in ["Few","Medium","Large"]:
+
+    pct = counts[cls] / total * 100
+
+    print(f"{cls}: {counts[cls]} frames ({pct:.2f}%)")
+
+final_prediction = counts.most_common(1)[0][0]
+
+print("\nFINAL PREDICTION:")
+print(final_prediction)
+
+# ==========================================
+# MEAN PROBABILITIES
+# ==========================================
+
+mean_few = few_prob.mean()
+mean_med = medium_prob.mean()
+mean_large = large_prob.mean()
+
+print("\nMean Probabilities")
+
+print(f"Few    : {mean_few:.4f}")
+print(f"Medium : {mean_med:.4f}")
+print(f"Large  : {mean_large:.4f}")
+### Outputs:
+Model loaded successfully.
+Well dataset shape: (1292, 775)
+
+Saved:
+well_predictions.csv
+
+==========================
+WELL SAMPLE RESULT
+==========================
+Few: 710 frames (54.95%)
+Medium: 172 frames (13.31%)
+Large: 410 frames (31.73%)
+
+FINAL PREDICTION:
+Few
+
+Mean Probabilities
+Few    : 0.5304
+Medium : 0.1667
+Large  : 0.3028
+
+
+========================================
+
+## Cell 2 (code)
+
+
+========================================
+

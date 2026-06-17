@@ -1,0 +1,513 @@
+--- Analysis of d:/Microplastic\WLL PHASE\phase1.ipynb ---
+
+## Cell 1 (markdown)
+# Phase 1 — UV Fluorescence Feature Extraction
+
+### Input
+- Raw UV fluorescence image/frame
+
+### OpenCV Preprocessing
+1. Convert image to grayscale
+2. Apply Otsu thresholding
+3. Perform morphological opening
+4. Perform morphological closing
+
+### Physics-Based Feature Extraction
+The following features are extracted from the processed binary image:
+
+- **avg_intensity** — Average fluorescence intensity
+- **density** — Fraction of fluorescent pixels
+- **area_ratio** — Ratio of fluorescent area to total image area
+- **blob_count** — Number of detected fluorescent regions
+- **largest_blob_area** — Area of the largest detected blob
+- **mean_blob_area** — Average area of all blobs
+- **std_blob_area** — Standard deviation of blob areas
+
+### Output
+- Store extracted features in **physics_features.csv**
+
+========================================
+
+## Cell 2 (code)
+import os
+import cv2
+import glob
+import numpy as np
+import pandas as pd
+from tqdm import tqdm
+
+# ==========================================
+# PARAMETERS
+# ==========================================
+
+MIN_COMPONENT_AREA = 10
+MIN_ASPECT_RATIO = 2.0
+
+# ==========================================
+# FEATURE EXTRACTION
+# ==========================================
+
+def extract_physics_features(img_path):
+
+    img = cv2.imread(img_path)
+
+    if img is None:
+        return None
+
+    # ==========================================
+    # CENTER CROP
+    # ==========================================
+
+    h, w = img.shape[:2]
+
+    crop_size = int(min(h, w) * 0.70)
+
+    cx = w // 2
+    cy = h // 2
+
+    x1 = cx - crop_size // 2
+    x2 = cx + crop_size // 2
+
+    y1 = cy - crop_size // 2
+    y2 = cy + crop_size // 2
+
+    crop = img[y1:y2, x1:x2]
+
+    ch, cw = crop.shape[:2]
+
+    # ==========================================
+    # CIRCULAR ROI
+    # ==========================================
+
+    roi_mask = np.zeros((ch, cw), dtype=np.uint8)
+
+    cv2.circle(
+        roi_mask,
+        (cw // 2, ch // 2),
+        int(min(ch, cw) * 0.45),
+        255,
+        -1
+    )
+
+    crop_masked = cv2.bitwise_and(
+        crop,
+        crop,
+        mask=roi_mask
+    )
+
+    # ==========================================
+    # BLUE CHANNEL
+    # ==========================================
+
+    blue = crop_masked[:, :, 0]
+
+    # ==========================================
+    # CLAHE
+    # ==========================================
+
+    clahe = cv2.createCLAHE(
+        clipLimit=2.0,
+        tileGridSize=(8, 8)
+    )
+
+    enhanced = clahe.apply(blue)
+
+    # ==========================================
+    # BLACKHAT
+    # ==========================================
+
+    kernel = cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE,
+        (15, 15)
+    )
+
+    blackhat = cv2.morphologyEx(
+        enhanced,
+        cv2.MORPH_BLACKHAT,
+        kernel
+    )
+
+    # ==========================================
+    # OTSU
+    # ==========================================
+
+    _, thresh = cv2.threshold(
+        blackhat,
+        0,
+        255,
+        cv2.THRESH_BINARY + cv2.THRESH_OTSU
+    )
+
+    # ==========================================
+    # CONNECTED COMPONENT FILTER
+    # ==========================================
+
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(
+        thresh,
+        connectivity=8
+    )
+
+    clean = np.zeros_like(thresh)
+
+    for i in range(1, num_labels):
+
+        area = stats[i, cv2.CC_STAT_AREA]
+
+        if area >= MIN_COMPONENT_AREA:
+
+            clean[labels == i] = 255
+
+    # ==========================================
+    # CONTOURS
+    # ==========================================
+
+    contours, _ = cv2.findContours(
+        clean,
+        cv2.RETR_EXTERNAL,
+        cv2.CHAIN_APPROX_SIMPLE
+    )
+
+    img_area = clean.shape[0] * clean.shape[1]
+
+    fiber_areas = []
+    fiber_lengths = []
+    aspect_ratios = []
+
+    intensity_sum = 0
+    total_fiber_area = 0
+
+    for cnt in contours:
+
+        area = cv2.contourArea(cnt)
+
+        if area < MIN_COMPONENT_AREA:
+            continue
+
+        x, y, w, h = cv2.boundingRect(cnt)
+
+        aspect_ratio = max(w, h) / (min(w, h) + 1e-6)
+
+        if aspect_ratio < MIN_ASPECT_RATIO:
+            continue
+
+        fiber_areas.append(area)
+
+        fiber_length = max(w, h)
+
+        fiber_lengths.append(fiber_length)
+
+        aspect_ratios.append(aspect_ratio)
+
+        total_fiber_area += area
+
+        mask = np.zeros_like(clean)
+
+        cv2.drawContours(
+            mask,
+            [cnt],
+            -1,
+            255,
+            -1
+        )
+
+        intensity_sum += cv2.mean(
+            enhanced,
+            mask=mask
+        )[0]
+
+    fiber_count = len(fiber_areas)
+
+    # ==========================================
+    # FEATURES
+    # ==========================================
+
+    avg_intensity = (
+        intensity_sum / fiber_count / 255.0
+        if fiber_count > 0 else 0
+    )
+
+    density = (
+        fiber_count / img_area
+    ) * 100000
+
+    area_ratio = (
+        total_fiber_area / img_area
+    )
+
+    largest_fiber_area = (
+        max(fiber_areas)
+        if fiber_areas else 0
+    )
+
+    mean_fiber_area = (
+        np.mean(fiber_areas)
+        if fiber_areas else 0
+    )
+
+    std_fiber_area = (
+        np.std(fiber_areas)
+        if fiber_areas else 0
+    )
+
+    largest_fiber_fraction = (
+        largest_fiber_area /
+        total_fiber_area
+        if total_fiber_area > 0 else 0
+    )
+
+    mean_fiber_length = (
+        np.mean(fiber_lengths)
+        if fiber_lengths else 0
+    )
+
+    max_fiber_length = (
+        np.max(fiber_lengths)
+        if fiber_lengths else 0
+    )
+
+    mean_aspect_ratio = (
+        np.mean(aspect_ratios)
+        if aspect_ratios else 0
+    )
+
+    return {
+        "filename": os.path.basename(img_path),
+
+        "avg_intensity": avg_intensity,
+        "density": density,
+        "area_ratio": area_ratio,
+
+        "fiber_count": fiber_count,
+
+        "largest_fiber_area": largest_fiber_area,
+        "mean_fiber_area": mean_fiber_area,
+        "std_fiber_area": std_fiber_area,
+
+        "largest_fiber_fraction": largest_fiber_fraction,
+
+        "mean_fiber_length": mean_fiber_length,
+        "max_fiber_length": max_fiber_length,
+
+        "mean_aspect_ratio": mean_aspect_ratio
+    }
+
+
+# ==========================================
+# RUN DATASET
+# ==========================================
+
+DATASET_DIR = "WELL"
+
+image_paths = []
+
+for ext in ["*.jpg", "*.jpeg", "*.png"]:
+
+    image_paths.extend(
+        glob.glob(
+            os.path.join(
+                DATASET_DIR,
+                "**",
+                ext
+            ),
+            recursive=True
+        )
+    )
+
+print(f"Found {len(image_paths)} images")
+
+rows = []
+
+for img_path in tqdm(image_paths):
+
+    features = extract_physics_features(img_path)
+
+    if features is not None:
+        rows.append(features)
+
+df = pd.DataFrame(rows)
+
+df.to_csv(
+    "physics_features.csv",
+    index=False
+)
+
+print(df.head())
+
+print("\nSaved:")
+print("physics_features.csv")
+print(f"Samples: {len(df)}")
+### Outputs:
+Found 1292 images
+
+100%|██████████| 1292/1292 [01:43<00:00, 12.47it/s]
+               filename  avg_intensity   density  area_ratio  fiber_count  \
+0  well1_frame_0000.jpg       0.064052  0.174967    0.000040            1   
+1  well1_frame_0005.jpg       0.062888  0.174967    0.000066            1   
+2  well1_frame_0010.jpg       0.103778  0.349934    0.000090            2   
+3  well1_frame_0015.jpg       0.000000  0.000000    0.000000            0   
+4  well1_frame_0020.jpg       0.105080  0.349934    0.000069            2   
+
+   largest_fiber_area  mean_fiber_area  std_fiber_area  \
+0                23.0            23.00            0.00   
+1                38.0            38.00            0.00   
+2                26.0            25.75            0.25   
+3                 0.0             0.00            0.00   
+4                21.0            19.75            1.25   
+
+   largest_fiber_fraction  mean_fiber_length  max_fiber_length  \
+0                1.000000               12.0                12   
+1                1.000000               16.0                16   
+2                0.504854               13.5                14   
+3                0.000000                0.0                 0   
+4                0.531646               12.0                13   
+
+   mean_aspect_ratio  
+0           2.999999  
+1           3.999999  
+2           2.250000  
+3           0.000000  
+4           2.183333  
+
+Saved:
+physics_features.csv
+Samples: 1292
+
+
+
+
+========================================
+
+## Cell 3 (code)
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+corr = df.drop(columns=["filename"]).corr()
+
+plt.figure(figsize=(12,10))
+sns.heatmap(corr,
+            annot=False,
+            cmap="coolwarm")
+plt.show()
+### Outputs:
+<Figure size 1200x1000 with 2 Axes>
+[IMAGE OUTPUT]
+
+========================================
+
+## Cell 4 (code)
+from sklearn.preprocessing import StandardScaler
+from sklearn.decomposition import PCA
+import matplotlib.pyplot as plt
+
+X = df.drop(columns=["filename"]).values
+
+X = StandardScaler().fit_transform(X)
+
+pca = PCA(n_components=2)
+
+X2 = pca.fit_transform(X)
+
+plt.figure(figsize=(8,6))
+plt.scatter(
+    X2[:,0],
+    X2[:,1],
+    s=4,
+    alpha=0.5
+)
+plt.show()
+### Outputs:
+<Figure size 800x600 with 1 Axes>
+[IMAGE OUTPUT]
+
+========================================
+
+## Cell 5 (code)
+from sklearn.mixture import BayesianGaussianMixture
+from sklearn.preprocessing import StandardScaler
+
+X = df.drop(columns=["filename"]).values
+
+X = StandardScaler().fit_transform(X)
+
+bgmm = BayesianGaussianMixture(
+    n_components=10,
+    weight_concentration_prior_type='dirichlet_process',
+    random_state=42
+)
+
+clusters = bgmm.fit_predict(X)
+
+df["cluster"] = clusters
+
+print(df["cluster"].value_counts())
+### Outputs:
+cluster
+0    405
+7    291
+3    200
+2    174
+4    154
+9     38
+1     27
+8      3
+Name: count, dtype: int64
+
+c:\Users\sreeh\AppData\Local\Programs\Python\Python312\Lib\site-packages\sklearn\mixture\_base.py:269: ConvergenceWarning: Best performing initialization did not converge. Try different init parameters, or increase max_iter, tol, or check for degenerate data.
+  warnings.warn(
+
+
+========================================
+
+## Cell 6 (code)
+print(
+    df.groupby("cluster")
+      .mean(numeric_only=True)
+)
+### Outputs:
+         avg_intensity    density  area_ratio  fiber_count  \
+cluster                                                      
+0             0.104857   0.493796    0.000333     2.822222   
+1             0.113939  30.437796    0.077052   173.962963   
+2             0.000000   0.000000    0.000000     0.000000   
+3             0.095247  20.644369    0.031918   117.990000   
+4             0.096065  20.700654    0.092750   118.311688   
+7             0.115319  24.839316    0.101503   141.965636   
+8             0.095613  15.980329    0.039339    91.333333   
+9             0.124805   0.699868    0.000578     4.000000   
+
+         largest_fiber_area  mean_fiber_area  std_fiber_area  \
+cluster                                                        
+0                 99.067901        62.782675       26.309370   
+1              10220.833333       251.672182      987.182260   
+2                  0.000000         0.000000        0.000000   
+3               3309.017500       154.723698      386.657631   
+4              35473.967532       454.074983     3284.948395   
+7              18964.189003       413.450481     1984.693887   
+8               8504.666667       248.737666      938.372590   
+9                122.486842        82.519737       37.429804   
+
+         largest_fiber_fraction  mean_fiber_length  max_fiber_length  \
+cluster                                                                
+0                      0.654739          20.111088         25.716049   
+1                      0.226139          39.048571        392.555556   
+2                      0.000000           0.000000          0.000000   
+3                      0.170299          32.720050        206.870000   
+4                      0.662497          37.420665        599.324675   
+7                      0.326710          42.307932        535.243986   
+8                      0.369493          39.160269        369.333333   
+9                      0.371205          20.217105         27.315789   
+
+         mean_aspect_ratio  
+cluster                     
+0                 2.910902  
+1                 3.537110  
+2                 0.000000  
+3                 3.069363  
+4                 3.049734  
+7                 3.255855  
+8                 3.050018  
+9                 2.398625  
+
+
+========================================
+

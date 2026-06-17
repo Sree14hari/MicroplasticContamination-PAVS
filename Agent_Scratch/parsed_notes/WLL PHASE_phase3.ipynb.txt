@@ -1,0 +1,235 @@
+--- Analysis of d:/Microplastic\WLL PHASE\phase3.ipynb ---
+
+## Cell 1 (markdown)
+# Phase 3 — Feature Fusion
+
+### Objective
+Combine handcrafted physics-based features with self-supervised DINOv3 visual embeddings to create a unified feature representation that captures both domain-specific and visual information.
+
+### Inputs
+- **Physics Features:** 7–8 engineered features extracted from UV sensor measurements.
+- **DINOv3 Features:** 768-dimensional visual embeddings obtained from Phase 2.
+
+### Fusion Process
+1. Extract physics-based features.
+2. Load corresponding DINOv3 embeddings.
+3. Concatenate both feature sets into a single vector.
+4. Apply feature standardization using `StandardScaler`.
+5. Generate the final normalized fusion feature space.
+
+### Feature Dimensions
+| Feature Source | Dimension |
+|--------------|------------|
+| Physics Features | 7–8 |
+| DINOv3 Embeddings | 768 |
+| Fusion Vector | 775–776 |
+| Standardized Fusion Vector | 775–776 |
+
+### Benefits of Fusion
+- Integrates **physical characteristics** and **visual representations**.
+- Preserves domain knowledge from engineered features.
+- Enhances discriminative power for downstream learning.
+- Improves robustness compared to using either feature set alone.
+- Creates a richer feature space for anomaly detection, clustering, and classification.
+
+### Pipeline Flow
+
+`Physics Features (7–8) + DINOv3 Embeddings (768) → Feature Concatenation → Fusion Vector (775–776) → StandardScaler → Fusion Feature Space`
+
+### Output
+- **Fusion Feature Matrix:** Standardized combined feature representation.
+- **Purpose:** Input for clustering, anomaly detection, dimensionality reduction, and downstream machine learning models.
+
+========================================
+
+## Cell 2 (code)
+import os
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.preprocessing import StandardScaler
+from sklearn.decomposition import PCA
+from sklearn.manifold import TSNE
+
+# ==========================================
+# 1. DATA ALIGNMENT & FUSION
+# ==========================================
+def execute_fusion_pipeline(
+    physics_csv="physics_features.csv",
+    dinov3_npy="dinov3_embeddings.npy",
+    mapping_csv="dinov3_filenames_mapping.csv",
+    output_npy="fused_features_scaled.npy"
+):
+    print("Initializing Phase 3: Multimodal Feature Fusion...\n")
+
+    # 1. Load Datasets
+    try:
+        df_physics = pd.read_csv(physics_csv)
+        dinov3_embeddings = np.load(dinov3_npy)
+        df_mapping = pd.read_csv(mapping_csv)
+    except FileNotFoundError as e:
+        print(f"File missing. Please ensure Phase 1 and 2 outputs are in the directory. Details: {e}")
+        return None, None
+
+    print(f"Loaded {len(df_physics)} physics rows and {dinov3_embeddings.shape[0]} visual embeddings.")
+
+    # 2. Strict Row-by-Row Alignment
+    # Creates a dictionary of visual embeddings keyed by the original filename
+    visual_dict = {
+        fname: dinov3_embeddings[i] 
+        for i, fname in enumerate(df_mapping['filename'].tolist())
+    }
+
+    physics_features_list = []
+    visual_features_list = []
+    aligned_filenames = []
+
+    # The 7 specific physics descriptors from Phase 1
+    physics_cols = [
+        'avg_intensity', 'density', 'area_ratio', 'fiber_count', 
+        'largest_fiber_area', 'mean_fiber_area', 'std_fiber_area'
+    ]
+
+    for _, row in df_physics.iterrows():
+        fname = row['filename']
+        if fname in visual_dict:
+            physics_features_list.append(row[physics_cols].values.astype(np.float32))
+            visual_features_list.append(visual_dict[fname])
+            aligned_filenames.append(fname)
+        else:
+            print(f"[Alignment Warning] {fname} missing from visual embeddings. Skipping.")
+
+    X_physics = np.vstack(physics_features_list)
+    X_visuals = np.vstack(visual_features_list)
+
+    # 3. Concatenation
+    X_fused_raw = np.hstack((X_physics, X_visuals))
+    
+    print(f"\nAlignment Successful: {X_fused_raw.shape[0]} matching frames found.")
+    print(f"Raw Fusion Matrix Shape: {X_fused_raw.shape} (7 Physics + 768 DINOv3)")
+
+    # 4. Standardization
+    # Normalizes (mean=0, variance=1) across all 775 dimensions
+    scaler = StandardScaler()
+    X_fused_scaled = scaler.fit_transform(X_fused_raw)
+
+    # 5. Export
+    np.save(output_npy, X_fused_scaled)
+    df_aligned = pd.DataFrame({"filename": aligned_filenames})
+    df_aligned.to_csv("fused_filenames_mapping.csv", index=False)
+    
+    print("="*50)
+    print("PHASE 3 COMPLETE")
+    print("="*50)
+    print(f"Standardized Fusion Matrix saved to: '{output_npy}'")
+
+    return X_fused_scaled, df_aligned
+
+# ==========================================
+# 2. ADVANCED VISUALIZATION SUITE
+# ==========================================
+def plot_fusion_analytics(X_fused):
+    """
+    Generates three distinct plots to analyze the health, topology, 
+    and dimensionality of the newly fused feature space.
+    """
+    print("\nGenerating Fusion Analytics Plots...")
+    
+    fig = plt.figure(figsize=(22, 6))
+
+    # --- Plot A: PCA Cumulative Explained Variance ---
+    # Shows how much information is retained as dimensions are reduced
+    pca_full = PCA().fit(X_fused)
+    cumulative_variance = np.cumsum(pca_full.explained_variance_ratio_)
+    
+    plt.subplot(1, 3, 1)
+    plt.plot(cumulative_variance, color='teal', linewidth=2)
+    plt.axhline(y=0.95, color='r', linestyle='--', label='95% Variance')
+    plt.title('A. Cumulative Explained Variance (PCA)', fontsize=14)
+    plt.xlabel('Number of Principal Components')
+    plt.ylabel('Cumulative Variance Retained')
+    plt.legend(loc='lower right')
+    plt.grid(True, alpha=0.3)
+
+    # --- Plot B: Multimodal Correlation Heatmap ---
+    # We correlate the 7 physics features against the top 10 PCA components of the Visuals
+    # to see how the mathematical domains interact.
+    plt.subplot(1, 3, 2)
+    X_physics = X_fused[:, :7]
+    X_visuals = X_fused[:, 7:]
+    
+    pca_vis = PCA(n_components=10, random_state=42)
+    X_vis_pca = pca_vis.fit_transform(X_visuals)
+    
+    hybrid_matrix = np.hstack((X_physics, X_vis_pca))
+    corr_matrix = np.corrcoef(hybrid_matrix, rowvar=False)
+    
+    # We only want the physics-to-visual block (7 x 10)
+    cross_corr = corr_matrix[:7, 7:]
+    
+    physics_labels = ['Intensity', 'Density', 'Area Ratio', 'Count', 'Max Area', 'Mean Area', 'Std Area']
+    vis_labels = [f'Vis_PC{i+1}' for i in range(10)]
+    
+    sns.heatmap(cross_corr, annot=True, fmt=".2f", cmap="coolwarm", center=0, 
+                xticklabels=vis_labels, yticklabels=physics_labels, cbar_kws={'label': 'Pearson Correlation'})
+    plt.title('B. Physics vs. Visual (Top 10 PC) Correlation', fontsize=14)
+
+    # --- Plot C: t-SNE Projection of Fused Space ---
+    # Reduces the 775-D space to 2D to map the contamination clusters
+    plt.subplot(1, 3, 3)
+    
+    # Pre-reduce with PCA to 50 dims for stable t-SNE computation
+    pca_50 = PCA(n_components=50, random_state=42)
+    X_fused_pca = pca_50.fit_transform(X_fused)
+    
+    tsne = TSNE(n_components=2, perplexity=30, random_state=42, init='pca', learning_rate='auto')
+    X_tsne = tsne.fit_transform(X_fused_pca)
+    
+    sns.scatterplot(x=X_tsne[:, 0], y=X_tsne[:, 1], alpha=0.7, s=40, color='#8E44AD', edgecolor=None)
+    plt.title('C. Fused Feature Topology (t-SNE 2D Map)', fontsize=14)
+    plt.xlabel('t-SNE Component 1')
+    plt.ylabel('t-SNE Component 2')
+    plt.grid(True, linestyle='--', alpha=0.5)
+
+    plt.tight_layout()
+    plt.savefig("phase3_fusion_analytics.png", dpi=300)
+    plt.show()
+
+# ==========================================
+# 3. EXECUTION CONTROL
+# ==========================================
+if __name__ == '__main__':
+    X_fused_scaled, mapping_df = execute_fusion_pipeline(
+        physics_csv="physics_features.csv",
+        dinov3_npy="dinov3_embeddings.npy",
+        mapping_csv="dinov3_filenames_mapping.csv",
+        output_npy="fused_features_scaled.npy"
+    )
+    
+    if X_fused_scaled is not None:
+        plot_fusion_analytics(X_fused_scaled)
+### Outputs:
+Initializing Phase 3: Multimodal Feature Fusion...
+
+Loaded 1292 physics rows and 1292 visual embeddings.
+
+Alignment Successful: 1292 matching frames found.
+Raw Fusion Matrix Shape: (1292, 775) (7 Physics + 768 DINOv3)
+==================================================
+PHASE 3 COMPLETE
+==================================================
+Standardized Fusion Matrix saved to: 'fused_features_scaled.npy'
+
+Generating Fusion Analytics Plots...
+
+<Figure size 2200x600 with 4 Axes>
+[IMAGE OUTPUT]
+
+========================================
+
+## Cell 3 (code)
+
+
+========================================
+

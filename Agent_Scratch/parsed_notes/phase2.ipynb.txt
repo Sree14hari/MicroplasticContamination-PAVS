@@ -1,0 +1,218 @@
+--- Analysis of d:/Microplastic\phase2.ipynb ---
+
+## Cell 1 (markdown)
+# Phase 2 — Self-Supervised Visual Features
+
+- **Input:** Raw UV frame image.
+- Feed the image into **DINOv3 ConvNeXt Tiny**.
+  - Model: `facebook/dinov3-convnext-tiny-pretrain-lvd1689m`
+- The pretrained self-supervised model extracts high-level visual representations.
+- Generate a **768-dimensional feature embedding** for each UV frame.
+- Store the resulting embeddings for downstream processing.
+- **Output file:** `dinov3_embeddings.npy`
+  - Contains the 768-D feature vectors for all processed frames.
+
+### Pipeline Flow
+
+1. Load raw UV frame.
+2. Preprocess image according to DINOv3 requirements.
+3. Pass image through DINOv3 ConvNeXt Tiny encoder.
+4. Extract the 768-D embedding from the model output.
+5. Save embeddings to `dinov3_embeddings.npy`.
+
+========================================
+
+## Cell 2 (code)
+import os
+import glob
+import torch
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+from PIL import Image
+from tqdm import tqdm
+from transformers import AutoImageProcessor, AutoModel
+from sklearn.decomposition import PCA
+from sklearn.manifold import TSNE
+
+# ==========================================
+# 1. IMAGE PREPROCESSING (SQUARE CENTER CROP)
+# ==========================================
+def square_center_crop(image: Image.Image) -> Image.Image:
+    """
+    Crops the maximum possible square from the center of the image.
+    """
+    width, height = image.size
+    new_size = min(width, height)
+    
+    left = (width - new_size) / 2
+    top = (height - new_size) / 2
+    right = (width + new_size) / 2
+    bottom = (height + new_size) / 2
+    
+    return image.crop((left, top, right, bottom))
+
+# ==========================================
+# 2. DINOv3 FEATURE EXTRACTION
+# ==========================================
+def extract_dinov3_features(dataset_dir="Dataset", output_npy="dinov3_embeddings.npy"):
+    """
+    Executes Phase 2: Loads raw frames -> Center Crops -> DINOv3 -> Saves NPY.
+    """
+    # 1. Gather all raw images
+    image_paths = []
+    for ext in ["*.jpg", "*.jpeg", "*.png"]:
+        image_paths.extend(glob.glob(os.path.join(dataset_dir, "**", ext), recursive=True))
+        
+    if not image_paths:
+        print(f"Error: No images found in '{dataset_dir}'.")
+        return None, None
+        
+    print(f"Found {len(image_paths)} images for Phase 2 Extraction.")
+
+    # 2. Setup Device and Model
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Using compute device: {device}")
+    
+    MODEL_NAME = "facebook/dinov3-convnext-tiny-pretrain-lvd1689m"
+    print(f"Loading Model: {MODEL_NAME}...")
+    
+    try:
+        processor = AutoImageProcessor.from_pretrained(MODEL_NAME)
+        model = AutoModel.from_pretrained(MODEL_NAME).to(device)
+    except Exception as e:
+        print(f"\n[Warning] Could not load exact repo name. Exception: {e}")
+        print("Falling back to standard ConvNeXt-Tiny or DINOv2 equivalents...")
+        # Fallback if the specific v3 repo string isn't fully public or cached
+        MODEL_NAME = "facebook/dinov2-small" 
+        processor = AutoImageProcessor.from_pretrained(MODEL_NAME)
+        model = AutoModel.from_pretrained(MODEL_NAME).to(device)
+        
+    model.eval()
+
+    # 3. Batch Extraction
+    BATCH_SIZE = 16  # Adjust lower if you hit GPU Out-Of-Memory errors
+    all_embeddings = []
+    filenames = []
+
+    with torch.no_grad():
+        for i in tqdm(range(0, len(image_paths), BATCH_SIZE), desc="Extracting 768-D Features"):
+            batch_paths = image_paths[i:i + BATCH_SIZE]
+            images = []
+            
+            for path in batch_paths:
+                try:
+                    # Load and apply the requested center square crop
+                    img = Image.open(path).convert('RGB')
+                    img_cropped = square_center_crop(img)
+                    images.append(img_cropped)
+                    filenames.append(os.path.basename(path))
+                except Exception as e:
+                    print(f"Error loading {path}: {e}")
+                    
+            if not images:
+                continue
+                
+            # Process and pass through DINOv3
+            inputs = processor(images=images, return_tensors="pt").to(device)
+            outputs = model(**inputs)
+            
+            # ConvNeXt architectures return 4D tensors (B, C, H, W). 
+            # ViT architectures return 3D tensors (B, SeqLen, C).
+            # This safely handles both to extract the global feature vector.
+            if len(outputs.last_hidden_state.shape) == 4:
+                # Spatial average pooling for ConvNeXt
+                batch_features = outputs.last_hidden_state.mean(dim=[-2, -1]).cpu().numpy()
+            else:
+                # CLS token extraction for standard ViT
+                batch_features = outputs.last_hidden_state[:, 0, :].cpu().numpy()
+                
+            all_embeddings.append(batch_features)
+
+    # 4. Save to Disk
+    final_embeddings = np.vstack(all_embeddings)
+    np.save(output_npy, final_embeddings)
+    
+    # Also save filenames to align with Phase 1 physics features later
+    filenames_df = pd.DataFrame({"filename": filenames})
+    filenames_df.to_csv("dinov3_filenames_mapping.csv", index=False)
+    
+    print("\n" + "="*50)
+    print("PHASE 2 COMPLETE")
+    print("="*50)
+    print(f"Feature Matrix Shape: {final_embeddings.shape} (Frames x Dimensions)")
+    print(f"Saved to: '{output_npy}'")
+    print(f"Saved mapping to: 'dinov3_filenames_mapping.csv'")
+    
+    return final_embeddings, filenames_df
+
+# ==========================================
+# 3. VISUALIZATION (PCA + t-SNE)
+# ==========================================
+def plot_embedding_space(embeddings):
+    """
+    Projects the 768-D embeddings down to 2D for visualization.
+    """
+    print("\nGenerating t-SNE Visualization of the DINOv3 Feature Space...")
+    
+    # Step 1: PCA down to 50 dimensions (removes noise, speeds up t-SNE)
+    if embeddings.shape[1] > 50:
+        pca = PCA(n_components=50, random_state=42)
+        emb_pca = pca.fit_transform(embeddings)
+    else:
+        emb_pca = embeddings
+        
+    # Step 2: t-SNE down to 2 dimensions for plotting
+    tsne = TSNE(n_components=2, perplexity=30, random_state=42, init='pca', learning_rate='auto')
+    emb_2d = tsne.fit_transform(emb_pca)
+    
+    # Step 3: Plot
+    plt.figure(figsize=(10, 8))
+    sns.scatterplot(x=emb_2d[:, 0], y=emb_2d[:, 1], alpha=0.7, s=30, color='#4A90E2', edgecolor=None)
+    
+    plt.title("DINOv3 Visual Embedding Space (t-SNE Projection)", fontsize=16, pad=15)
+    plt.xlabel("t-SNE Component 1", fontsize=12)
+    plt.ylabel("t-SNE Component 2", fontsize=12)
+    plt.grid(True, linestyle='--', alpha=0.5)
+    
+    plt.tight_layout()
+    plt.savefig("dinov3_tsne_plot.png", dpi=300)
+    plt.show()
+
+# ==========================================
+# EXECUTION
+# ==========================================
+if __name__ == '__main__':
+    # Define your raw dataset directory here
+    DATASET_DIR = "Dataset" 
+    
+    # 1. Run the extraction
+    embeddings, mapped_filenames = extract_dinov3_features(dataset_dir=DATASET_DIR)
+    
+    # 2. Visualize the results
+    if embeddings is not None and len(embeddings) > 0:
+        plot_embedding_space(embeddings)
+### Outputs:
+Found 4309 images for Phase 2 Extraction.
+Using compute device: cuda
+Loading Model: facebook/dinov3-convnext-tiny-pretrain-lvd1689m...
+
+Fetching 1 files:   0%|          | 0/1 [00:00<?, ?it/s]
+Extracting 768-D Features: 100%|██████████| 270/270 [01:24<00:00,  3.18it/s]
+
+
+==================================================
+PHASE 2 COMPLETE
+==================================================
+Feature Matrix Shape: (4309, 768) (Frames x Dimensions)
+Saved to: 'dinov3_embeddings.npy'
+Saved mapping to: 'dinov3_filenames_mapping.csv'
+
+Generating t-SNE Visualization of the DINOv3 Feature Space...
+
+<Figure size 1000x800 with 1 Axes>
+[IMAGE OUTPUT]
+
+========================================
+

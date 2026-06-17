@@ -1,0 +1,389 @@
+--- Analysis of d:/Microplastic\test.ipynb ---
+
+## Cell 1 (code)
+import cv2
+import numpy as np
+import matplotlib.pyplot as plt
+
+IMG_PATH = r"Dataset\fewmp_frame_0000.jpg"
+
+img = cv2.imread(IMG_PATH)
+img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+
+# ==========================================
+# CHANNELS
+# ==========================================
+
+b = img[:,:,0]
+g = img[:,:,1]
+r = img[:,:,2]
+
+# ==========================================
+# METHOD 1
+# GRAYSCALE + OTSU
+# ==========================================
+
+gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
+_, otsu_gray = cv2.threshold(
+    gray,
+    0,
+    255,
+    cv2.THRESH_BINARY + cv2.THRESH_OTSU
+)
+
+# ==========================================
+# METHOD 2
+# BLUE CHANNEL
+# ==========================================
+
+_, blue_thresh = cv2.threshold(
+    b,
+    0,
+    255,
+    cv2.THRESH_BINARY + cv2.THRESH_OTSU
+)
+
+# ==========================================
+# METHOD 3
+# BLUE - RED
+# ==========================================
+
+fluor = cv2.subtract(
+    b,
+    (r//2)
+)
+
+_, fluor_thresh = cv2.threshold(
+    fluor,
+    0,
+    255,
+    cv2.THRESH_BINARY + cv2.THRESH_OTSU
+)
+
+# ==========================================
+# METHOD 4
+# HSV PURPLE MASK
+# ==========================================
+
+hsv = cv2.cvtColor(
+    img,
+    cv2.COLOR_BGR2HSV
+)
+
+lower = np.array([100, 30, 20])
+upper = np.array([170, 255, 255])
+
+purple_mask = cv2.inRange(
+    hsv,
+    lower,
+    upper
+)
+
+# ==========================================
+# DISPLAY
+# ==========================================
+
+fig, ax = plt.subplots(
+    2,
+    3,
+    figsize=(16,10)
+)
+
+ax[0,0].imshow(img_rgb)
+ax[0,0].set_title("Original")
+ax[0,0].axis("off")
+
+ax[0,1].imshow(gray,cmap="gray")
+ax[0,1].set_title("Gray")
+ax[0,1].axis("off")
+
+ax[0,2].imshow(otsu_gray,cmap="gray")
+ax[0,2].set_title("Gray + Otsu")
+ax[0,2].axis("off")
+
+ax[1,0].imshow(b,cmap="gray")
+ax[1,0].set_title("Blue Channel")
+ax[1,0].axis("off")
+
+ax[1,1].imshow(fluor,cmap="gray")
+ax[1,1].set_title("Blue - Red")
+ax[1,1].axis("off")
+
+ax[1,2].imshow(purple_mask,cmap="gray")
+ax[1,2].set_title("HSV Purple Mask")
+ax[1,2].axis("off")
+
+plt.tight_layout()
+plt.show()
+### Outputs:
+<Figure size 1600x1000 with 6 Axes>
+[IMAGE OUTPUT]
+
+========================================
+
+## Cell 2 (code)
+import cv2
+import numpy as np
+import matplotlib.pyplot as plt
+
+img = cv2.imread(IMG_PATH)
+
+# Blue channel
+blue = img[:,:,0]
+
+# CLAHE enhancement
+clahe = cv2.createCLAHE(
+    clipLimit=2.0,
+    tileGridSize=(8,8)
+)
+
+enhanced = clahe.apply(blue)
+
+# Black-hat transform
+kernel = cv2.getStructuringElement(
+    cv2.MORPH_ELLIPSE,
+    (15,15)
+)
+
+blackhat = cv2.morphologyEx(
+    enhanced,
+    cv2.MORPH_BLACKHAT,
+    kernel
+)
+
+# Otsu
+_, mask = cv2.threshold(
+    blackhat,
+    0,
+    255,
+    cv2.THRESH_BINARY + cv2.THRESH_OTSU
+)
+
+plt.figure(figsize=(15,5))
+
+plt.subplot(131)
+plt.imshow(enhanced,cmap="gray")
+plt.title("Enhanced Blue")
+
+plt.subplot(132)
+plt.imshow(blackhat,cmap="gray")
+plt.title("Blackhat")
+
+plt.subplot(133)
+plt.imshow(mask,cmap="gray")
+plt.title("Detected Fibers")
+
+plt.show()
+### Outputs:
+<Figure size 1500x500 with 3 Axes>
+[IMAGE OUTPUT]
+
+========================================
+
+## Cell 3 (code)
+import cv2
+import numpy as np
+import matplotlib.pyplot as plt
+
+# ==========================================
+# IMAGE PATH
+# ==========================================
+
+IMG_PATH = r"Dataset\fewmp_frame_0025.jpg"
+
+# ==========================================
+# LOAD IMAGE
+# ==========================================
+
+img = cv2.imread(IMG_PATH)
+
+if img is None:
+    raise ValueError("Could not load image")
+
+img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+
+# ==========================================
+# STEP 1: CENTER SQUARE CROP
+# ==========================================
+
+h, w = img.shape[:2]
+
+crop_size = int(min(h, w) * 0.70)
+
+cx = w // 2
+cy = h // 2
+
+x1 = cx - crop_size // 2
+x2 = cx + crop_size // 2
+
+y1 = cy - crop_size // 2
+y2 = cy + crop_size // 2
+
+crop = img[y1:y2, x1:x2]
+
+crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+
+# ==========================================
+# STEP 2: CIRCULAR WATER MASK
+# ==========================================
+
+ch, cw = crop.shape[:2]
+
+mask = np.zeros((ch, cw), dtype=np.uint8)
+
+cv2.circle(
+    mask,
+    (cw // 2, ch // 2),
+    int(min(ch, cw) * 0.45),
+    255,
+    -1
+)
+
+masked = cv2.bitwise_and(
+    crop,
+    crop,
+    mask=mask
+)
+
+masked_rgb = cv2.cvtColor(masked, cv2.COLOR_BGR2RGB)
+
+# ==========================================
+# STEP 3: BLUE CHANNEL
+# ==========================================
+
+blue = masked[:, :, 0]
+
+# ==========================================
+# STEP 4: CLAHE
+# ==========================================
+
+clahe = cv2.createCLAHE(
+    clipLimit=2.0,
+    tileGridSize=(8, 8)
+)
+
+enhanced = clahe.apply(blue)
+
+# ==========================================
+# STEP 5: BLACKHAT
+# ==========================================
+
+kernel = cv2.getStructuringElement(
+    cv2.MORPH_ELLIPSE,
+    (15, 15)
+)
+
+blackhat = cv2.morphologyEx(
+    enhanced,
+    cv2.MORPH_BLACKHAT,
+    kernel
+)
+
+# ==========================================
+# STEP 6: OTSU THRESHOLD
+# ==========================================
+
+_, thresh = cv2.threshold(
+    blackhat,
+    0,
+    255,
+    cv2.THRESH_BINARY + cv2.THRESH_OTSU
+)
+
+# ==========================================
+# STEP 7: REMOVE SMALL NOISE
+# ==========================================
+
+num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(
+    thresh,
+    connectivity=8
+)
+
+clean = np.zeros_like(thresh)
+
+MIN_AREA = 10
+
+for i in range(1, num_labels):
+
+    area = stats[i, cv2.CC_STAT_AREA]
+
+    if area >= MIN_AREA:
+
+        clean[labels == i] = 255
+
+# ==========================================
+# STEP 8: OVERLAY DETECTIONS
+# ==========================================
+
+overlay = crop_rgb.copy()
+
+contours, _ = cv2.findContours(
+    clean,
+    cv2.RETR_EXTERNAL,
+    cv2.CHAIN_APPROX_SIMPLE
+)
+
+cv2.drawContours(
+    overlay,
+    contours,
+    -1,
+    (0, 255, 0),
+    2
+)
+
+# ==========================================
+# DISPLAY
+# ==========================================
+
+fig, ax = plt.subplots(
+    2,
+    4,
+    figsize=(18, 10)
+)
+
+ax[0,0].imshow(img_rgb)
+ax[0,0].set_title("Original")
+ax[0,0].axis("off")
+
+ax[0,1].imshow(crop_rgb)
+ax[0,1].set_title("Center Crop")
+ax[0,1].axis("off")
+
+ax[0,2].imshow(masked_rgb)
+ax[0,2].set_title("Circular Mask")
+ax[0,2].axis("off")
+
+ax[0,3].imshow(blue, cmap="gray")
+ax[0,3].set_title("Blue Channel")
+ax[0,3].axis("off")
+
+ax[1,0].imshow(enhanced, cmap="gray")
+ax[1,0].set_title("CLAHE")
+ax[1,0].axis("off")
+
+ax[1,1].imshow(blackhat, cmap="gray")
+ax[1,1].set_title("Blackhat")
+ax[1,1].axis("off")
+
+ax[1,2].imshow(clean, cmap="gray")
+ax[1,2].set_title("Final Mask")
+ax[1,2].axis("off")
+
+ax[1,3].imshow(overlay)
+ax[1,3].set_title("Detected Fibers")
+ax[1,3].axis("off")
+
+plt.tight_layout()
+plt.show()
+### Outputs:
+<Figure size 1800x1000 with 8 Axes>
+[IMAGE OUTPUT]
+
+========================================
+
+## Cell 4 (code)
+
+
+========================================
+
