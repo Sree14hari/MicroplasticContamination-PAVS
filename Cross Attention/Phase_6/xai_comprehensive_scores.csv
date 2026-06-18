@@ -1,0 +1,6 @@
+Method,Pointing_Game_Acc,Faithfulness_Drop,Time_ms
+PAVS (Proposed),0.28,0.007578263357281685,0.9
+Gradient Saliency,0.28,0.00310660645365715,2.6
+Input x Gradient,0.34,0.003727450594305992,2.6
+Integrated Gradients,0.42,0.002919381335377693,45.2
+Occlusion Sensitivity,0.3,-0.0258919857442379,185.6

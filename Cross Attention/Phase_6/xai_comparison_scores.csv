@@ -1,0 +1,3 @@
+Method,Pointing_Game_Acc,Faithfulness_Drop,Time_ms
+PAVS (Proposed),0.28,0.007578263357281685,0.9015274047851562
+Gradient Saliency (Baseline),0.22,0.003281175196170807,2.660856246948242
