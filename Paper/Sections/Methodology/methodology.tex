@@ -1,0 +1,88 @@
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{Figures/Physics Descriptors.png}
+    \caption{Overview of the proposed Physics-Anchored Visual Saliency (PAVS) framework. Physics-derived descriptors and DINOv2 visual tokens are fused through a cross-attention mechanism to generate attended features for contamination classification. The resulting attention maps are simultaneously utilized to produce PAVS heatmaps, providing physically grounded explanations for model predictions.}
+    \label{fig:allfig}
+\end{figure*}
+
+\subsection{Dataset Formulation and Optical Preprocessing}
+The primary dataset consists of 4,309 high-resolution images extracted from a continuous 3-minute video recording captured at 28 frames per second (fps). Microplastic samples were added in different quantities into filtered water stained with Rhodamine B dye, and illuminated using a 390 nm UV light source to include the fluorescence and enhance visual contrast in the dark background.
+
+A standard preprocessing pipeline including center cropping, circular masking, CLAHE enhancement, morphological black-hat filtering, Otsu thresholding, and contour-based filtering was applied to all frames.Physical descriptors including average intensity, density, area ratio, and mean fiber area were extracted and used to compute Microplastic Contamination Index (MCI) through a data-driven fuzzy inference system. Membership functions were automatically derived from dataset statistics as shown in Fig \ref{fig:fuzzymembership} and MCI values were converted into few, medium, and large contamination classes and generating soft label probabilities that for model training.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.5\textwidth]{Figures/phase5_labels_and_fuzzy.png}
+    \caption{Data-driven fuzzy contamination labeling framework. The computed MCI scores are partitioned using tercile-based thresholds to produce balanced Few, Medium, and Large contamination classes. Corresponding fuzzy membership functions generate soft-label probabilities that capture contamination uncertainty and support probabilistic model supervision.}
+    \label{fig:fuzzymembership}
+\end{figure}
+
+\subsection{Physical Descriptor Extraction}
+After the segmentation of dataset, physically interpretable descriptors were extracted from each frame to determine the severity and characteristic of microplastic contamination. Connected-component analysis was performed on the binary mask, and only elongated structures with a minimum area of 10 pixels and an aspect ratio greater than 2.0 were retained as valid microplastic fibers. From these structures key structures like average fluorescence intensity, density, area ratio, mean fiber area, largest fiber area, fiber count, mean fiber length, and aspect ratio were computed. Together, these descriptors provide a physics-grounded representation of contamination level and morphological complexity. The extracted features were utilized to construct a Microplastic Contamination Index (MCI) through a data-driven fuzzy inference framework for contamination quantification and label generation.
+
+\subsection{Self-Supervised Spatial Tokenization}
+In-order to obtain robust visual representations ach preprocessed fluorescence image was passed through a self-supervised Vision Transformer (ViT) encoder based on the DINOv2 framework. It produced 196 spatial tokens each represented by a 384-dimensional feature vector, preserving fine-grained spatial information related to microplastic morphology and distribution. The resulting token embeddings encode local texture patterns and global structural relationships within the microplastic samples, providing a rich spatial representation that serves as the visual basis for the subsequent physics-aware fusion and contamination analysis.
+
+\subsection{Physics-Anchored Cross-Attention Fusion}
+The proposed framework is a fusion of physics derived descriptor vector $P$ and self supervised visual token representations $X_v$. Instead of simple feature concatenation we have introduced a Physics-Anchored Cross-Attention module which guide the network towards spatial regions that are most consistent with the extracted physical measurements.
+The physical descriptor vector $P \in \mathbb{R}^{7}$ is first projected into a set of learnable query embeddings:
+\begin{equation}
+Q = W_q P
+\end{equation}
+where $Q \in \mathbb{R}^{7 \times d_{\text{model}}}$. Simultaneously, the visual token matrix $X_v \in \mathbb{R}^{196 \times 384}$, obtained from the DINOv2 encoder, is projected into Key and Value representations:
+\begin{equation}
+K = W_k X_v,
+\qquad
+V = W_v X_v
+\end{equation}
+
+Cross-attention is then computed as
+
+\begin{equation}
+\text{Attention}(Q,K,V)
+=
+\text{Softmax}
+\left(
+\frac{QK^{T}}
+{\sqrt{d_{\text{model}}}}
+\right)V
+\end{equation}
+
+It allows each physics derived query to selectively attend all spatial tokens. The resulting attended representation $Z \in \mathbb{R}^{7 \times d_{\text{model}}}$ gives visual evidence that is most important for the underlying physical descriptors.$Z$ is aggregated using Adaptive Average Pooling and Layer Normalization before being processed by a Multi-Layer Perceptron (MLP) classifier comprising GELU activations and dropout regularization. The final layer produces contamination logits corresponding to the target contamination categories.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.5\textwidth]{Figures/cmandgraph.png}
+    \caption{Training curves and test-set confusion matrix of the proposed PAVS model.}
+    \label{fig:cm_graph}
+\end{figure}
+
+\subsection{Formulation of Physics-Anchored Visual Saliency (PAVS)}
+In-order to provide an interpretable explanation of models prediction a Physics-Anchored Visual Saliency (PAVS) mechanism which is derived directly from cross attention layer. During the inference the cross attention module produces an attention tensor $A \in \mathbb{R}^{7 \times 196}$ in which the rows represent the physics query and column represent the visual tokens extracted from DINOv2 encoder.To obtain a unified saliency representation, the attention scores are averaged across all physics queries:
+
+\begin{equation}
+S = \frac{1}{N_q}\sum_{i=1}^{N_q} A_i
+\end{equation}
+
+where $N_q = 7$ denotes the number of physics queries and $S \in \mathbb{R}^{196}$ represents the aggregated token-level saliency vector. The resulting vector is reshaped into a spatial attention map:
+
+\begin{equation}
+M = \text{Reshape}(S, 14, 14)
+\end{equation}
+
+corresponding to the original $14 \times 14$ DINOv2 token grid. The map is subsequently normalized to the range $[0,1]$ and upsampled to the original image resolution using bilinear interpolation:
+
+\begin{equation}
+M_{norm} = \frac{M - \min(M)}
+{\max(M)-\min(M)+\epsilon}
+\end{equation}
+
+The saliency map is layered over the fluorescence image to create the final heat map. In contrast to traditional gradient-based explanations, PAVS offers a physically grounded understanding of model decisions by directly reflecting the interaction between physical descriptors and visual evidence.
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.45\textwidth]{Figures/pavsimage.png}
+    \caption{Physics-Anchored Visual Saliency (PAVS) generation process showing the input fluorescence image, extracted microplastic mask, attention-derived saliency map, and the final physics-guided explanation overlay.}
+    \label{fig:fuzzymembership}
+\end{figure}

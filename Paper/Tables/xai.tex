@@ -1,0 +1,16 @@
+\begin{table}[t]
+\caption{Comparison of Explainability Methods}
+\label{tab:xai_comparison}
+\centering
+\begin{tabular}{lccc}
+\hline
+\textbf{Method} & \textbf{PG} $\uparrow$ & \textbf{Faithfulness} $\uparrow$ & \textbf{Time (ms)} $\downarrow$ \\
+\hline
+Gradient Saliency & 0.28 & 0.0031 & 2.6 \\
+Input $\times$ Gradient & 0.34 & 0.0037 & 2.6 \\
+Integrated Gradients & \textbf{0.42} & 0.0029 & 45.2 \\
+Occlusion Sensitivity & 0.30 & -0.0258 & 185.6 \\
+\textbf{PAVS (Proposed)} & 0.28 & \textbf{0.0075} & \textbf{0.9} \\
+\hline
+\end{tabular}
+\end{table}
