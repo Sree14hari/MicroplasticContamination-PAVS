@@ -1,0 +1,59 @@
+{
+  "accuracy_raw": 0.675,
+  "accuracy_calibrated": 0.675,
+  "f1_macro_raw": 0.6783870967741935,
+  "f1_macro_calibrated": 0.6743625705757542,
+  "f1_weighted_calibrated": 0.6727208976157082,
+  "recall_per_class_raw": [
+    0.5714285714285714,
+    0.6923076923076923,
+    0.7692307692307693
+  ],
+  "recall_per_class_calibrated": [
+    0.5,
+    0.7692307692307693,
+    0.7692307692307693
+  ],
+  "thresholds": {
+    "medium": 0.44791666666666663,
+    "large": 0.3666666666666667
+  },
+  "gate_mean": {
+    "physics": 0.20858068764209747,
+    "visual": 0.791419267654419
+  },
+  "confusion_matrix_raw": [
+    [
+      8,
+      1,
+      5
+    ],
+    [
+      1,
+      9,
+      3
+    ],
+    [
+      2,
+      1,
+      10
+    ]
+  ],
+  "confusion_matrix_calibrated": [
+    [
+      7,
+      2,
+      5
+    ],
+    [
+      0,
+      10,
+      3
+    ],
+    [
+      2,
+      1,
+      10
+    ]
+  ]
+}

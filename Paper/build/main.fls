@@ -322,6 +322,8 @@ INPUT .\Figures\phase5_labels_and_fuzzy.png
 INPUT .\Figures\phase5_labels_and_fuzzy.png
 INPUT .\Figures\phase5_labels_and_fuzzy.png
 INPUT .\Figures\phase5_labels_and_fuzzy.png
+INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\vf\adobe\times\ptmri7t.vf
+INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\adobe\times\ptmri8r.tfm
 INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\public\amsfonts\cmextra\cmex7.tfm
 INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\public\amsfonts\cmextra\cmex7.tfm
 INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\tex\latex\amsfonts\umsa.fd
@@ -336,8 +338,6 @@ INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\tex\latex\amsfonts\umsb.fd
 INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\public\amsfonts\symbols\msbm10.tfm
 INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\public\amsfonts\symbols\msbm7.tfm
 INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\public\amsfonts\symbols\msbm5.tfm
-INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\vf\adobe\times\ptmri7t.vf
-INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\adobe\times\ptmri8r.tfm
 INPUT .\Figures\cmandgraph.png
 INPUT .\Figures\cmandgraph.png
 INPUT .\Figures\cmandgraph.png
@@ -355,6 +355,10 @@ INPUT .\Figures\pavsimage.png
 INPUT .\Sections\Results\result.tex
 INPUT .\Sections\Results\result.tex
 INPUT Sections\Results\result.tex
+INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\vf\adobe\times\ptmr7t.vf
+INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\adobe\times\ptmr8r.tfm
+INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\vf\adobe\times\ptmr7t.vf
+INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\adobe\times\ptmr8r.tfm
 INPUT .\Tables\comparison.tex
 INPUT .\Tables\comparison.tex
 INPUT Tables\comparison.tex
@@ -370,13 +374,6 @@ INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\public\amsfonts\sym
 INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\public\amsfonts\symbols\msam7.tfm
 INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\public\amsfonts\symbols\msbm10.tfm
 INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\public\amsfonts\symbols\msbm7.tfm
-INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\vf\adobe\times\ptmr7t.vf
-INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\adobe\times\ptmr8r.tfm
-INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\vf\adobe\times\ptmr7t.vf
-INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\adobe\times\ptmr8r.tfm
-INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\vf\adobe\times\ptmb7t.vf
-INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\adobe\times\ptmb8r.tfm
-INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\vf\adobe\times\ptmr7t.vf
 INPUT .\Tables\xai.tex
 INPUT .\Tables\xai.tex
 INPUT Tables\xai.tex
@@ -393,6 +390,9 @@ INPUT Sections\Conclusion\Conclusion.tex
 INPUT d:\Microplastic\Paper\build\main.bbl
 INPUT d:\Microplastic\Paper\build\main.bbl
 INPUT d:\Microplastic\Paper\build\main.bbl
+INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\vf\adobe\times\ptmb7t.vf
+INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\adobe\times\ptmb8r.tfm
+INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\vf\adobe\times\ptmr7t.vf
 INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\vf\adobe\times\ptmri7t.vf
 INPUT C:\Users\sreeh\AppData\Local\Programs\MiKTeX\fonts\tfm\adobe\times\ptmri8r.tfm
 INPUT d:\Microplastic\Paper\build\main.aux
