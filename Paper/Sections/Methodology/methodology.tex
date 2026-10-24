@@ -2,25 +2,26 @@
 \begin{figure*}[t]
     \centering
     \includegraphics[width=\textwidth]{Figures/Physics Descriptors.png}
-    \caption{Overview of the proposed Physics-Anchored Visual Saliency (PAVS) framework. Physics-derived descriptors and DINOv2 visual tokens are fused through a cross-attention mechanism to generate attended features for contamination classification. The resulting attention maps are simultaneously utilized to produce PAVS heatmaps, providing physically grounded explanations for model predictions.}
+    \caption{Architecture of the proposed Physics-Anchored Visual Saliency (PAVS) framework.}
     \label{fig:allfig}
 \end{figure*}
 
 \subsection{Dataset Formulation and Optical Preprocessing}
 The primary dataset consists of 4,309 high-resolution images extracted from a continuous 3-minute video recording captured at 28 frames per second (fps). Microplastic samples were added in different quantities into filtered water stained with Rhodamine B dye \cite{JIAO201614}, and illuminated using a 390 nm UV light source to include the fluorescence and enhance visual contrast in the dark background.
 
-A standard preprocessing pipeline including center cropping, circular masking, CLAHE enhancement, morphological black-hat filtering, Otsu thresholding, and contour-based filtering was applied to all frames.Physical descriptors including average intensity, density, area ratio, and mean fiber area were extracted and used to compute Microplastic Contamination Index (MCI) through a data-driven fuzzy inference system. Membership functions were automatically derived from dataset statistics as shown in Fig \ref{fig:fuzzymembership} and MCI values were converted into few, medium, and large contamination classes and generating soft label probabilities that for model training. Duplicate image analysis was conducted using MD5 hash verification during dataset preparation. Duplicate samples were excluded prior to partitioning, ensuring that no duplicate image was present within the test set and preventing evaluation bias arising from repeated observations.
-
+A standard preprocessing pipeline including center cropping, circular masking, CLAHE enhancement, morphological black-hat filtering, Otsu thresholding, and contour-based filtering was applied to all frames. The dataset was partitioned using a stratified 64:16:20 split (2,757 training, 689 validation, and 863 held-out test frames), preserving exact class balance across Few, Medium, and Large contamination tiers. To prevent data leakage and correlation bias from temporally adjacent video frames, duplicate image detection via MD5 perceptual hash verification was conducted prior to partitioning, eliminating identical frames. Furthermore, the model was evaluated on an independent real-world well-water sequence of 1,292 unseen frames captured from a distinct water source to confirm out-of-distribution generalizability without adjacent-frame contamination.
 
 \begin{figure}[h]
     \centering
     \includegraphics[width=0.5\textwidth]{Figures/phase5_labels_and_fuzzy.png}
-    \caption{Data-driven fuzzy contamination labeling framework. The computed MCI scores are partitioned using tercile-based thresholds to produce balanced Few, Medium, and Large contamination classes. Corresponding fuzzy membership functions generate soft-label probabilities that capture contamination uncertainty and support probabilistic model supervision.}
+    \caption{Data-driven fuzzy labeling and membership function formulation.}
     \label{fig:fuzzymembership}
 \end{figure}
 
 \subsection{Physical Descriptor Extraction}
-After the segmentation of dataset, physically interpretable descriptors were extracted from each frame to determine the severity and characteristic of microplastic contamination. Connected-component analysis was performed on the binary mask, and only elongated structures with a minimum area of 10 pixels and an aspect ratio greater than 2.0 were retained as valid microplastic fibers. From these structures key structures like average fluorescence intensity, density, area ratio, mean fiber area, largest fiber area, fiber count, mean fiber length, and aspect ratio were computed. Together, these descriptors provide a physics-grounded representation of contamination level and morphological complexity. The extracted features were utilized to construct a Microplastic Contamination Index (MCI) through a data-driven fuzzy inference framework for contamination quantification and label generation.
+After the segmentation of dataset, physically interpretable descriptors were extracted from each frame to determine the severity and characteristic of microplastic contamination. Connected-component analysis was performed on the binary mask, and only elongated structures with a minimum area of 10 pixels and an aspect ratio greater than 2.0 were retained as valid microplastic fibers. From these structures, key descriptors including average fluorescence intensity, density, area ratio, mean fiber area, largest fiber area, fiber count, mean fiber length, and aspect ratio were computed. 
+
+The Microplastic Contamination Index (MCI $\in [0, 1]$) is synthesized via a Mamdani fuzzy inference system using four core antecedents: average fluorescence intensity, fiber density, area ratio, and mean fiber area. Input universes are partitioned into data-driven triangular membership functions (Low, Medium, High) derived from empirical quartiles ($Q_1, Q_2, Q_3$), and evaluated against an eight-rule rule-base with centroid defuzzification. Continuous MCI outputs are discretized into balanced Few, Medium, and Large classes using tercile thresholds ($T_1 = 0.33$, $T_2 = 0.66$). Concurrently, normalized triangular membership activations ($\mu_{\text{Few}}, \mu_{\text{Med}}, \mu_{\text{Large}}$ with $\sum \mu_c = 1$) generate soft probabilistic labels to supervise cross-entropy training under boundary contamination ambiguity.
 
 \subsection{Self-Supervised Spatial Tokenization}
 In-order to obtain robust visual representations ach preprocessed fluorescence image was passed through a self-supervised Vision Transformer (ViT) encoder based on the DINOv2 framework. It produced 196 spatial tokens each represented by a 384-dimensional feature vector, preserving fine-grained spatial information related to microplastic morphology and distribution\cite{HAN2026133408}. The resulting token embeddings encode local texture patterns and global structural relationships within the microplastic samples, providing a rich spatial representation that serves as the visual basis for the subsequent physics-aware fusion and contamination analysis.
@@ -84,6 +85,6 @@ The saliency map is layered over the fluorescence image to create the final heat
 \begin{figure}[h]
     \centering
     \includegraphics[width=0.45\textwidth]{Figures/pavsimage.png}
-    \caption{Physics-Anchored Visual Saliency (PAVS) generation process showing the input fluorescence image, extracted microplastic mask, attention-derived saliency map, and the final physics-guided explanation overlay.}
-    \label{fig:fuzzymembership}
+    \caption{Step-by-step Physics-Anchored Visual Saliency (PAVS) generation pipeline.}
+    \label{fig:pavsimage}
 \end{figure}
