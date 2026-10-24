@@ -1,0 +1,88 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{8pt}
+
+\newcommand{\reviewercomment}[1]{%
+    \vspace{6pt}%
+    \noindent\textbf{Comment:} \textit{#1}\par
+}
+
+\newcommand{\authorresponse}[1]{%
+    \vspace{3pt}%
+    \noindent\textbf{Response:} #1\par
+    \vspace{8pt}%
+}
+
+\begin{document}
+
+\begin{center}
+    {\Large \textbf{Response to Reviewers' Comments}}\\[4pt]
+    \textbf{Paper ID:} 50 \quad | \quad \textbf{Track:} Artificial Intelligence and Advanced Computing Paradigms\\[2pt]
+    \textbf{Title:} PAVS: A Physics-Anchored Cross-Attention Framework with Fuzzy Supervision for Explainable Microplastic Contamination Assessment
+\end{center}
+
+\vspace{4pt}
+\hrule
+\vspace{10pt}
+
+\section*{Reviewer \#1}
+
+\reviewercomment{Clearly describe the training, validation, and test split, particularly how temporally adjacent frames from the same video are handled.}
+
+\authorresponse{We used a stratified 64:16:20 split (2,757 training, 689 validation, and 863 test frames) to preserve class balance across Few, Medium, and Large contamination tiers. To prevent data leakage and correlation bias from temporally adjacent video frames, perceptual MD5 hash deduplication was applied prior to splitting to eliminate redundant consecutive frames. Furthermore, the model was evaluated on an independent real-world well-water sequence of 1,292 unseen frames from a separate water source without any adjacent-frame overlap. (Revised in Section~III-A)}
+
+\reviewercomment{Expand the comparison with recent state-of-the-art microplastic detection, physics-informed learning, and explainable AI approaches.}
+
+\authorresponse{We expanded Section~II and Section~IV with comprehensive baselines:
+\begin{itemize}[leftmargin=1.5em, itemsep=2pt, topsep=2pt]
+    \item \textbf{Detection \& Physics-Informed Learning:} We benchmarked against Physics-Only Random Forest (44.66\%), Visual-Only DINOv2 (78.65\%), ResNet-18 (76.45\%), and Conventional Concatenation (82.00\%), whereas the proposed PAVS achieves 94.09\% accuracy (Table~I).
+    \item \textbf{Explainable AI:} PAVS was benchmarked against Gradient Saliency, Input$\times$Gradient, Integrated Gradients, and Occlusion Sensitivity. PAVS achieved the highest Faithfulness (0.0075) with the lowest runtime (0.9~ms), enabling real-time physically grounded explanations (Table~II and Fig.~5).
+\end{itemize}}
+
+\reviewercomment{Provide complete details of the ANFIS/MCI formulation, membership functions, thresholds, and soft-label generation.}
+
+\authorresponse{Section~III-B now provides the complete formulation:
+\begin{itemize}[leftmargin=1.5em, itemsep=2pt, topsep=2pt]
+    \item \textbf{Inputs:} Four physical descriptors: average fluorescence intensity, fiber density, area ratio, and mean fiber area.
+    \item \textbf{Membership Functions:} Triangular functions (Low, Medium, High) derived directly from empirical sample quartiles ($Q_1, Q_2, Q_3$).
+    \item \textbf{Defuzzification \& Thresholds:} Centroid defuzzification yields continuous MCI $\in [0, 1]$, discretized into balanced Few, Medium, and Large classes via terciles ($T_1 = 0.33$, $T_2 = 0.66$).
+    \item \textbf{Soft-Labels:} Normalized membership activations ($\mu_{\text{Few}}, \mu_{\text{Med}}, \mu_{\text{Large}}$) provide soft label targets for cross-entropy loss to handle boundary ambiguity (Fig.~2).
+\end{itemize}}
+
+\vspace{10pt}
+\hrule
+\vspace{10pt}
+
+\section*{Reviewer \#4}
+
+\reviewercomment{1. Clarify the dataset splitting strategy, ensure that correlated video frames do not leak across training and testing sets, and provide additional validation using independent samples.}
+
+\authorresponse{Identical and highly correlated adjacent video frames were identified and eliminated prior to dataset partitioning using perceptual MD5 hash deduplication. The filtered frames were divided using a 64:16:20 stratified split. Additional independent validation was conducted on 1,292 unseen frames from an out-of-distribution well-water sequence, confirming robust generalization without temporal leakage. (Revised in Section~III-A and Section~IV)}
+
+\reviewercomment{2. Explain the fuzzy-label generation and faithfulness metrics in greater detail, and strengthen the evidence supporting the claimed novelty.}
+
+\authorresponse{We clarified these points in Section~III-B, III-D, and IV:
+\begin{itemize}[leftmargin=1.5em, itemsep=2pt, topsep=2pt]
+    \item \textbf{Fuzzy Soft Labels:} Membership activations provide continuous probability distributions that reflect contamination uncertainty along category boundaries.
+    \item \textbf{Faithfulness Metric:} Evaluates explanation fidelity by measuring model confidence drop when saliency-identified pixels are perturbed; higher scores confirm that highlighted regions are genuinely critical.
+    \item \textbf{Novelty:} Unlike simple feature concatenation, PAVS uses physics descriptors as attention \textit{queries} over DINOv2 visual tokens. This yields both a +12.09\% accuracy gain over concatenation and generates direct, physically grounded visual saliency heatmaps at inference time in 0.9~ms without extra backpropagation passes.
+\end{itemize}}
+
+\reviewercomment{3. Figure names should be shorter and to the point.}
+
+\authorresponse{All figure captions have been shortened and made direct:
+\begin{itemize}[leftmargin=1.5em, itemsep=2pt, topsep=2pt]
+    \item \textbf{Fig. 1:} \textit{Architecture of the proposed Physics-Anchored Visual Saliency (PAVS) framework.}
+    \item \textbf{Fig. 2:} \textit{Data-driven fuzzy labeling and membership function formulation.}
+    \item \textbf{Fig. 3:} \textit{Training curves and test-set confusion matrix of the proposed PAVS model.}
+    \item \textbf{Fig. 4:} \textit{Step-by-step Physics-Anchored Visual Saliency (PAVS) generation pipeline.}
+    \item \textbf{Fig. 5:} \textit{Quantitative comparison of explainability methods across Pointing Game, Faithfulness, and runtime.}
+\end{itemize}}
+
+\end{document}
